@@ -1,0 +1,849 @@
+"use strict";
+
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const http = require("node:http");
+const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+
+const TEAMS = { 0: "vendeur", 1: "acheteur", 2: "mobile" };
+const ADMIN_ACCOUNTS = { bienvenu: "Bienvenu", souhad: "Souhad" };
+const TASKS = [
+  ["V1", 0, 0, "Kwami", "kwami", "Socle technique", 20, "2026-12-28", "Environnement de test en ligne, README pour lancer le projet en moins d'une heure, aucune clé dans les dépôts."],
+  ["V2", 0, 1, "Abdou", "abdou", "Création de boutique", 30, "2027-01-04", "Inscription par numéro et code SMS, puis boutique créée en moins de 3 minutes sur un téléphone d'entrée de gamme."],
+  ["V3", 0, 2, "Abdou", "abdou", "Ajout de produits", 30, "2027-01-11", "Photo, nom et prix, un lien par produit, une boutique par compte."],
+  ["V4", 0, 3, "Kwami", "kwami", "Lien et page de paiement Passerelle", 40, "2027-01-18", "Paiement Mobile Money ou carte via Passerelle, montants en FCFA entiers calculés côté serveur."],
+  ["V5", 0, 4, "Kwami", "kwami", "Versement des fonds", 40, "2027-01-25", "Fonds versés au vendeur une fois la livraison confirmée, avec demande de remboursement et litige."],
+  ["A1", 1, 0, "Wassi", "wassi", "Page d'accueil acheteur", 20, "2026-12-28", "Affichée sur mobile et ordinateur, avec accès à la création de boutique."],
+  ["A2", 1, 1, "Irène", "irene", "Page boutique publique", 25, "2027-01-04", "Le lien de boutique affiche la boutique du vendeur, sur mobile comme sur ordinateur."],
+  ["A3", 1, 2, "Wassi", "wassi", "Panier", 30, "2027-01-11", "L'acheteur ajoute des produits à son panier et voit le total en FCFA."],
+  ["A4", 1, 3, "Wassi", "wassi", "Paiement acheteur", 40, "2027-01-18", "Paiement en Mobile Money ou carte, sans numéro de carte stocké."],
+  ["A5", 1, 4, "Irène", "irene", "Suivi de commande", 30, "2027-01-25", "L'acheteur suit la préparation puis la livraison, et confirme la réception."],
+  ["A6", 1, 5, "Wassi", "wassi", "Protection de l'acheteur", 40, "2027-02-01", "Garantie affichée avant paiement, demande de remboursement si l'article n'est pas reçu ou non satisfaisant, fonds retenus jusqu'à confirmation."],
+  ["A7", 1, 5, "Irène", "irene", "Frais de livraison payés avec la commande", 30, "2027-02-01", "Les frais de livraison sont affichés et payés avec la commande, sans négociation à la porte. Livraison par transporteurs partenaires."],
+  ["M1", 2, 0, "Bienvenu", "bienvenu", "Maquette de l'app vendeur", 20, "2026-12-28", "Écrans validés par Souhad avant tout développement."],
+  ["M2", 2, 1, "Bienvenu", "bienvenu", "Connexion de l'app vendeur", 25, "2027-01-04", "Connexion et accès à la boutique fonctionnels sur l'environnement de test."],
+  ["M3", 2, 2, "Bienvenu", "bienvenu", "Mini-boutique mobile", 30, "2027-01-11", "La boutique du vendeur s'ouvre et se partage depuis le téléphone."],
+  ["M4", 2, 3, "Souhad", "souhad", "Bot de commande WhatsApp", 40, "2027-01-18", "Une commande passée par message est enregistrée avec sa source."],
+  ["M5", 2, 4, "Bienvenu", "bienvenu", "Notifications de commande", 30, "2027-01-25", "Le vendeur reçoit une alerte à chaque commande et à chaque confirmation de livraison."],
+  ["M6", 2, 5, "Bienvenu", "bienvenu", "Produits numériques", 30, "2027-02-01", "Un produit numérique n'est livré qu'après confirmation du paiement."],
+  ["M7", 2, 5, "Souhad", "souhad", "Liens TikTok et source des commandes", 25, "2027-02-01", "Chaque commande garde sa source : WhatsApp, TikTok ou lien direct."],
+  ["M8", 2, 5, "Souhad", "souhad", "Nom du produit tranché", 10, "2027-02-01", "Nom choisi par Souhad et la direction, avec sa garantie associée, avant la mise en ligne."],
+  ["F1", -1, 6, "Responsable du projet", "responsable-du-projet", "Parcours complet de bout en bout", 100, "2027-02-08", "Création de boutique, ajout de produit, partage du lien, commande, paiement, suivi et versement des fonds; validation sécurité et backend obligatoire."]
+].map(([id, team, phase, assignedTo, assignedUsername, title, points, dueAt, description]) => ({
+  id, team, phase, assignedTo, assignedUsername, title, points, dueAt, description,
+  teamName: team < 0 ? null : TEAMS[team]
+}));
+const ASSIGNED_USERNAMES = new Set(
+  TASKS.map(task => task.assignedUsername)
+    .filter(username => !Object.hasOwn(ADMIN_ACCOUNTS, username) && username !== "responsable du projet")
+);
+const DEPENDENCIES = {
+  A2: ["V2"], M2: ["V2"], A3: ["V3"], M3: ["V2", "V3"],
+  A4: ["V4"], M4: ["V3", "V4"], M5: ["V4"], M6: ["V4"], V5: ["A5"]
+};
+const TEAM_NAMES = { vendeur: "Vendeur", acheteur: "Acheteur", mobile: "Mobile" };
+const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_PROOF_FILES = 5;
+const MAX_PROOF_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_PROOF_TOTAL_BYTES = 15 * 1024 * 1024;
+const MAX_JSON_BYTES = 22 * 1024 * 1024;
+const PROOF_EXTENSIONS = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/webp": ".webp",
+  "application/pdf": ".pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+  "text/plain": ".txt"
+};
+const COOKIE_NAME = "boutique_session";
+const SCRYPT_BYTES = 64;
+const STATIC_FILES = {
+  "/": ["index.html", "text/html; charset=utf-8"],
+  "/index.html": ["index.html", "text/html; charset=utf-8"],
+  "/login.html": ["login.html", "text/html; charset=utf-8"],
+  "/admin-login.html": ["admin-login.html", "text/html; charset=utf-8"],
+  "/history.html": ["history.html", "text/html; charset=utf-8"],
+  "/admin-users.html": ["admin-users.html", "text/html; charset=utf-8"],
+  "/styles.css": ["styles.css", "text/css; charset=utf-8"],
+  "/script.js": ["script.js", "text/javascript; charset=utf-8"],
+  "/login.js": ["login.js", "text/javascript; charset=utf-8"],
+  "/admin-login.js": ["admin-login.js", "text/javascript; charset=utf-8"],
+  "/history.js": ["history.js", "text/javascript; charset=utf-8"],
+  "/admin-users.js": ["admin-users.js", "text/javascript; charset=utf-8"]
+};
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' blob:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'"
+].join("; ");
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function hashToken(token) {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+function passwordHash(password, salt) {
+  return crypto.scryptSync(password, salt, SCRYPT_BYTES).toString("hex");
+}
+
+function passwordMatches(password, salt, expected) {
+  const actual = Buffer.from(passwordHash(password, salt), "hex");
+  const expectedBuffer = Buffer.from(expected, "hex");
+  return actual.length === expectedBuffer.length && crypto.timingSafeEqual(actual, expectedBuffer);
+}
+
+function parseCookies(header) {
+  const cookies = {};
+  for (const part of (header || "").split(";")) {
+    const index = part.indexOf("=");
+    if (index > 0) {
+      const key = part.slice(0, index).trim();
+      const value = part.slice(index + 1).trim();
+      try {
+        cookies[key] = decodeURIComponent(value);
+      } catch {
+        cookies[key] = "";
+      }
+    }
+  }
+  return cookies;
+}
+
+function setSessionCookie(response, token, request) {
+  const secure = request.socket.encrypted || process.env.COOKIE_SECURE === "true" ? "; Secure" : "";
+  response.setHeader(
+    "Set-Cookie",
+    `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${secure}`
+  );
+}
+
+function clearSessionCookie(response) {
+  response.setHeader(
+    "Set-Cookie",
+    `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`
+  );
+}
+
+function publicUser(row) {
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name,
+    role: row.role,
+    team: row.team
+  };
+}
+
+function sendJson(response, status, value) {
+  response.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store"
+  });
+  response.end(JSON.stringify(value));
+}
+
+function sendRedirect(response, location) {
+  response.writeHead(303, { Location: location, "Cache-Control": "no-store" });
+  response.end();
+}
+
+async function readJson(request) {
+  const type = (request.headers["content-type"] || "").split(";")[0].trim();
+  if (type !== "application/json") throw new HttpError(415, "Le format JSON est requis.");
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of request) {
+    length += chunk.length;
+    if (length > MAX_JSON_BYTES) throw new HttpError(413, "La requête est trop volumineuse.");
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new HttpError(400, "Le contenu envoyé n'est pas un JSON valide.");
+  }
+}
+
+function requireJsonObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new HttpError(400, "Le contenu doit être un objet JSON.");
+  }
+  return value;
+}
+
+function validateOrigin(request) {
+  const origin = request.headers.origin;
+  if (origin && new URL(origin).host !== request.headers.host) {
+    throw new HttpError(403, "Origine de requête refusée.");
+  }
+  if (request.headers["sec-fetch-site"] === "cross-site") {
+    throw new HttpError(403, "Requête intersite refusée.");
+  }
+}
+
+function getTask(taskId) {
+  return TASKS.find(task => task.id === taskId);
+}
+
+function getApprovedTaskIds(database) {
+  const latest = new Map();
+  for (const row of database.prepare(
+    "SELECT task_id, status FROM task_submissions ORDER BY id DESC"
+  ).all()) {
+    if (!latest.has(row.task_id)) latest.set(row.task_id, row.status);
+  }
+  return new Set([...latest].filter(([, status]) => status === "approved").map(([id]) => id));
+}
+
+function missingDependencies(task, approved) {
+  const missing = [];
+  if (task.team < 0) {
+    for (const earlier of TASKS.filter(item => item.phase === task.phase - 1)) {
+      if (!approved.has(earlier.id)) missing.push(earlier.id);
+    }
+  } else {
+    const chain = TASKS.filter(item => item.team === task.team).sort((a, b) => a.phase - b.phase);
+    const index = chain.findIndex(item => item.id === task.id);
+    if (index > 0 && !approved.has(chain[index - 1].id)) missing.push(chain[index - 1].id);
+  }
+  for (const dependency of DEPENDENCIES[task.id] || []) {
+    if (!approved.has(dependency)) missing.push(dependency);
+  }
+  return [...new Set(missing)];
+}
+
+function getIdentity(request, database) {
+  const token = parseCookies(request.headers.cookie)[COOKIE_NAME];
+  if (!token || token.length > 200) return null;
+  const row = database.prepare(`
+    SELECT users.id, users.username, users.display_name, users.role, users.team
+    FROM sessions
+    JOIN users ON users.id = sessions.user_id
+    WHERE sessions.token_hash = ? AND sessions.expires_at > ?
+  `).get(hashToken(token), new Date().toISOString());
+  if (!row) return null;
+  if (row.role === "admin" && !Object.hasOwn(ADMIN_ACCOUNTS, row.username.toLowerCase())) return null;
+  return publicUser(row);
+}
+
+function requireIdentity(user) {
+  if (!user) throw new HttpError(401, "Connecte-toi pour effectuer cette action.");
+  return user;
+}
+
+function requireAdmin(user) {
+  requireIdentity(user);
+  if (user.role !== "admin" || !Object.hasOwn(ADMIN_ACCOUNTS, user.username.toLowerCase())) {
+    throw new HttpError(403, "Cette page est réservée aux administrateurs Bienvenu et Souhad.");
+  }
+  return user;
+}
+
+function createServer(options = {}) {
+  const dataDir = options.dataDir || process.env.BOUTIQUE_DATA_DIR || path.join(__dirname, "data");
+  const databaseFile = options.databaseFile || path.join(dataDir, "boutique.sqlite");
+  const uploadsDir = options.uploadsDir || path.join(dataDir, "preuves");
+  const configuredAdminCode = options.adminAccessCode || process.env.ADMIN_ACCESS_CODE;
+  if (configuredAdminCode && (typeof configuredAdminCode !== "string" || configuredAdminCode.length < 12)) {
+    throw new Error("ADMIN_ACCESS_CODE must contain at least 12 characters.");
+  }
+  fs.mkdirSync(path.dirname(databaseFile), { recursive: true });
+  fs.mkdirSync(uploadsDir, { recursive: true });
+
+  const database = new DatabaseSync(databaseFile);
+  database.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
+  database.exec(fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8"));
+  const saveSetting = database.prepare(`
+    INSERT INTO app_settings (key, value) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `);
+  let adminAccessSalt;
+  let adminAccessHash;
+  let adminAccessInfo = { generated: false, code: null };
+  const savedSalt = database.prepare("SELECT value FROM app_settings WHERE key = ?").get("admin_access_salt");
+  const savedHash = database.prepare("SELECT value FROM app_settings WHERE key = ?").get("admin_access_hash");
+  if (configuredAdminCode) {
+    adminAccessSalt = crypto.randomBytes(16).toString("hex");
+    adminAccessHash = passwordHash(configuredAdminCode, adminAccessSalt);
+    saveSetting.run("admin_access_salt", adminAccessSalt);
+    saveSetting.run("admin_access_hash", adminAccessHash);
+  } else if (savedSalt && savedHash) {
+    adminAccessSalt = savedSalt.value;
+    adminAccessHash = savedHash.value;
+  } else {
+    adminAccessInfo = { generated: true, code: crypto.randomBytes(18).toString("base64url") };
+    adminAccessSalt = crypto.randomBytes(16).toString("hex");
+    adminAccessHash = passwordHash(adminAccessInfo.code, adminAccessSalt);
+    saveSetting.run("admin_access_salt", adminAccessSalt);
+    saveSetting.run("admin_access_hash", adminAccessHash);
+  }
+  const taskColumns = database.prepare("PRAGMA table_info(tasks)").all().map(column => column.name);
+  if (!taskColumns.includes("assigned_to")) {
+    database.exec("ALTER TABLE tasks ADD COLUMN assigned_to TEXT NOT NULL DEFAULT ''");
+  }
+  if (!taskColumns.includes("assigned_username")) {
+    database.exec("ALTER TABLE tasks ADD COLUMN assigned_username TEXT NOT NULL DEFAULT ''");
+  }
+  const storeTask = database.prepare(`
+    INSERT INTO tasks (id, title, description, assigned_to, assigned_username, team, phase, points, due_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      title = excluded.title,
+      description = excluded.description,
+      assigned_to = excluded.assigned_to,
+      assigned_username = excluded.assigned_username,
+      team = excluded.team,
+      phase = excluded.phase,
+      points = excluded.points,
+      due_at = excluded.due_at
+  `);
+  for (const task of TASKS) {
+    storeTask.run(
+      task.id, task.title, task.description, task.assignedTo, task.assignedUsername,
+      task.teamName, task.phase, task.points, task.dueAt
+    );
+  }
+  const insertUser = database.prepare(`
+    INSERT INTO users (username, display_name, password_salt, password_hash, role, team, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  function createAccount({ username, displayName, password, role, team }) {
+    const normalizedUsername = typeof username === "string" ? username.trim() : "";
+    const normalizedName = typeof displayName === "string" ? displayName.trim() : "";
+    if (!/^[A-Za-z0-9_.-]{3,30}$/.test(normalizedUsername)) {
+      throw new HttpError(400, "Le nom d'utilisateur doit contenir 3 à 30 lettres, chiffres, points, tirets ou soulignés.");
+    }
+    if (normalizedName.length < 2 || normalizedName.length > 50) {
+      throw new HttpError(400, "Le nom affiché doit contenir entre 2 et 50 caractères.");
+    }
+    if (typeof password !== "string" || password.length < 12 || password.length > 128) {
+      throw new HttpError(400, "Le mot de passe doit contenir entre 12 et 128 caractères.");
+    }
+    if (role === "user" && !Object.hasOwn(TEAM_NAMES, team)) {
+      throw new HttpError(400, "Choisis une équipe valide.");
+    }
+    if (role === "user" && Object.hasOwn(ADMIN_ACCOUNTS, normalizedUsername.toLowerCase())) {
+      throw new HttpError(409, "Ce nom d'utilisateur est réservé à un compte administrateur.");
+    }
+    if (role === "admin" && !Object.hasOwn(ADMIN_ACCOUNTS, normalizedUsername.toLowerCase())) {
+      throw new HttpError(403, "Seuls Bienvenu et Souhad peuvent avoir un compte administrateur.");
+    }
+    const salt = crypto.randomBytes(16).toString("hex");
+    try {
+      const result = insertUser.run(
+        normalizedUsername, normalizedName, salt, passwordHash(password, salt),
+        role, role === "user" ? team : null, new Date().toISOString()
+      );
+      return publicUser(database.prepare(
+        "SELECT id, username, display_name, role, team FROM users WHERE id = ?"
+      ).get(Number(result.lastInsertRowid)));
+    } catch (error) {
+      if (/UNIQUE constraint failed/i.test(error.message)) {
+        throw new HttpError(409, "Ce nom d'utilisateur est déjà utilisé.");
+      }
+      throw error;
+    }
+  }
+
+  function establishSession(response, user, request) {
+    const token = crypto.randomBytes(32).toString("base64url");
+    const now = new Date();
+    database.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now.toISOString());
+    database.prepare(`
+      INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)
+    `).run(hashToken(token), user.id, new Date(now.getTime() + SESSION_MS).toISOString(), now.toISOString());
+    setSessionCookie(response, token, request);
+  }
+
+  function adminAccessCodeMatches(candidate) {
+    if (typeof candidate !== "string" || candidate.length > 128) return false;
+    return passwordMatches(candidate, adminAccessSalt, adminAccessHash);
+  }
+
+  function getSubmissionRecords(statuses) {
+    const placeholders = statuses.map(() => "?").join(", ");
+    return database.prepare(`
+      SELECT
+        submissions.id, submissions.task_id, tasks.title AS task_title,
+        tasks.description AS task_description, tasks.points AS task_points,
+        tasks.due_at AS task_due_at, tasks.assigned_to AS task_assignee,
+        submissions.submitted_at, submissions.proof_name,
+        submissions.status, submissions.reviewed_at, submissions.review_note,
+        submissions.proof_mime, users.username, users.display_name, users.team,
+        reviewer.display_name AS reviewer_name,
+        submissions.id AS proof_id
+      FROM task_submissions AS submissions
+      JOIN tasks ON tasks.id = submissions.task_id
+      JOIN users ON users.id = submissions.user_id
+      LEFT JOIN users AS reviewer ON reviewer.id = submissions.reviewed_by
+      WHERE submissions.status IN (${placeholders})
+      ORDER BY submissions.id DESC
+    `).all(...statuses).map(row => ({
+      ...row,
+      teamName: row.team ? TEAM_NAMES[row.team] : "Administration",
+      proofUrl: `/api/submissions/${row.proof_id}/proof`,
+      proofs: database.prepare(`
+        SELECT id, original_name AS name, mime_type AS mime
+        FROM submission_files
+        WHERE submission_id = ?
+        ORDER BY id ASC
+      `).all(row.id).map(file => ({
+        ...file,
+        url: `/api/submissions/${row.id}/proofs/${file.id}`
+      })),
+      events: database.prepare(`
+        SELECT events.action, events.note, events.created_at, actor.display_name AS actor_name
+        FROM task_events AS events
+        JOIN users AS actor ON actor.id = events.actor_id
+        WHERE events.submission_id = ?
+        ORDER BY events.id ASC
+      `).all(row.id)
+    }));
+  }
+
+  async function handleApi(request, response, url, user) {
+    const method = request.method;
+    const pathname = url.pathname;
+
+    if (method === "GET" && pathname === "/api/session") {
+      return sendJson(response, 200, { user });
+    }
+
+    if (method === "POST") validateOrigin(request);
+
+    if (method === "POST" && pathname === "/api/admin-login") {
+      const input = requireJsonObject(await readJson(request));
+      const username = typeof input.username === "string" ? input.username.trim().toLowerCase() : "";
+      const displayName = ADMIN_ACCOUNTS[username];
+      if (!displayName || !adminAccessCodeMatches(input.code)) {
+        throw new HttpError(401, "Nom ou code administrateur incorrect.");
+      }
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        let row = database.prepare(`
+          SELECT id, username, display_name, role, team
+          FROM users WHERE username = ?
+        `).get(username);
+        if (row && row.role !== "admin") {
+          throw new HttpError(401, "Nom ou code administrateur incorrect.");
+        }
+        if (!row) {
+          createAccount({
+            username: displayName,
+            displayName,
+            password: crypto.randomBytes(32).toString("base64url"),
+            role: "admin",
+            team: null
+          });
+          row = database.prepare(`
+            SELECT id, username, display_name, role, team
+            FROM users WHERE username = ?
+          `).get(username);
+        }
+        database.exec("COMMIT");
+        const loggedInUser = publicUser(row);
+        establishSession(response, loggedInUser, request);
+        return sendJson(response, 200, { user: loggedInUser });
+      } catch (error) {
+        if (database.isTransaction) database.exec("ROLLBACK");
+        throw error;
+      }
+    }
+
+    if (method === "POST" && pathname === "/api/register") {
+      const input = requireJsonObject(await readJson(request));
+      const username = typeof input.username === "string" ? input.username.trim().toLowerCase() : "";
+      if (ASSIGNED_USERNAMES.has(username)) {
+        throw new HttpError(403, "Ce nom est réservé à une personne assignée. Demande à un administrateur de créer ce compte.");
+      }
+      const newUser = createAccount({ ...input, role: "user" });
+      establishSession(response, newUser, request);
+      return sendJson(response, 201, { user: newUser });
+    }
+
+    if (method === "GET" && pathname === "/api/admin/users") {
+      requireAdmin(user);
+      const users = database.prepare(`
+        SELECT id, username, display_name, team, created_at
+        FROM users WHERE role = 'user' ORDER BY display_name COLLATE NOCASE
+      `).all();
+      const expectedAssignees = database.prepare(`
+        SELECT DISTINCT assigned_to AS name, assigned_username AS username
+        FROM tasks
+        WHERE lower(assigned_to) NOT IN ('bienvenu', 'souhad', 'responsable du projet')
+        ORDER BY assigned_to COLLATE NOCASE
+      `).all();
+      return sendJson(response, 200, { users, expectedAssignees });
+    }
+
+    if (method === "POST" && pathname === "/api/admin/users") {
+      requireAdmin(user);
+      const input = requireJsonObject(await readJson(request));
+      const newUser = createAccount({ ...input, role: "user" });
+      return sendJson(response, 201, { user: newUser });
+    }
+
+    if (method === "POST" && pathname === "/api/login") {
+      const body = requireJsonObject(await readJson(request));
+      const username = typeof body.username === "string" ? body.username.trim() : "";
+      const password = typeof body.password === "string" ? body.password : "";
+      if (password.length > 128) throw new HttpError(400, "Mot de passe invalide.");
+      const row = database.prepare(`
+        SELECT id, username, display_name, password_salt, password_hash, role, team
+        FROM users WHERE username = ?
+      `).get(username);
+      if (!row || row.role !== "user"
+        || !passwordMatches(password, row.password_salt, row.password_hash)) {
+        throw new HttpError(401, "Nom d'utilisateur ou mot de passe incorrect.");
+      }
+      const loggedInUser = publicUser(row);
+      establishSession(response, loggedInUser, request);
+      return sendJson(response, 200, { user: loggedInUser });
+    }
+
+    if (method === "POST" && pathname === "/api/logout") {
+      const token = parseCookies(request.headers.cookie)[COOKIE_NAME];
+      if (token) database.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
+      clearSessionCookie(response);
+      return sendJson(response, 200, { ok: true });
+    }
+
+    if (method === "GET" && pathname === "/api/tasks") {
+      const currentUser = requireIdentity(user);
+      const ownRows = database.prepare(`
+        SELECT id, task_id, submitted_at, status, reviewed_at, review_note
+        FROM task_submissions WHERE user_id = ? ORDER BY id DESC
+      `).all(currentUser.id);
+      const ownLatest = {};
+      for (const row of ownRows) {
+        if (!ownLatest[row.task_id]) ownLatest[row.task_id] = row;
+      }
+      const latestSubmissions = {};
+      const pendingTaskIds = [];
+      const latestRows = database.prepare(`
+        SELECT task_id, status FROM task_submissions ORDER BY id DESC
+      `).all();
+      const allLatest = new Map();
+      for (const row of latestRows) {
+        if (!allLatest.has(row.task_id)) allLatest.set(row.task_id, row.status);
+      }
+      for (const [taskId, status] of allLatest) {
+        if (status === "submitted") pendingTaskIds.push(taskId);
+      }
+      if (currentUser.role === "admin") {
+        const rows = database.prepare(`
+          SELECT task_submissions.task_id, task_submissions.status,
+            users.display_name AS submitted_by, task_submissions.submitted_at
+          FROM task_submissions
+          JOIN users ON users.id = task_submissions.user_id
+          ORDER BY task_submissions.id DESC
+        `).all();
+        for (const row of rows) {
+          if (!latestSubmissions[row.task_id]) latestSubmissions[row.task_id] = row;
+        }
+      }
+      return sendJson(response, 200, {
+        approvedTasks: [...getApprovedTaskIds(database)],
+        mySubmissions: ownLatest,
+        latestSubmissions,
+        pendingTaskIds
+      });
+    }
+
+    if (method === "GET" && pathname === "/api/review-queue") {
+      requireAdmin(user);
+      return sendJson(response, 200, { records: getSubmissionRecords(["submitted"]) });
+    }
+
+    if (method === "GET" && pathname === "/api/history") {
+      requireAdmin(user);
+      return sendJson(response, 200, { records: getSubmissionRecords(["approved", "rejected"]) });
+    }
+
+    if (method === "POST" && pathname === "/api/submissions") {
+      const currentUser = requireIdentity(user);
+      const input = requireJsonObject(await readJson(request));
+      const task = getTask(input.taskId);
+      if (!task) throw new HttpError(400, "Tâche inconnue.");
+      if (currentUser.role !== "admin" && TEAMS[task.team] !== currentUser.team) {
+        throw new HttpError(403, "Cette tâche n'appartient pas à ton équipe.");
+      }
+      if (currentUser.role !== "admin" && task.assignedUsername !== currentUser.username.toLowerCase()) {
+        throw new HttpError(403, `Cette tâche est assignée à ${task.assignedTo}.`);
+      }
+      const approved = getApprovedTaskIds(database);
+      const missing = missingDependencies(task, approved);
+      if (missing.length) {
+        throw new HttpError(409, `Cette tâche attend la validation de : ${missing.join(", ")}.`);
+      }
+      const inputFiles = input.files === undefined
+        ? [{ fileName: input.fileName, dataUrl: input.dataUrl }]
+        : input.files;
+      if (!Array.isArray(inputFiles) || inputFiles.length < 1 || inputFiles.length > MAX_PROOF_FILES) {
+        throw new HttpError(400, `Choisis de 1 à ${MAX_PROOF_FILES} fichiers de preuve.`);
+      }
+      const proofs = inputFiles.map(file => {
+        if (!file || typeof file.fileName !== "string" || file.fileName.length > 160) {
+          throw new HttpError(400, "Nom de fichier invalide.");
+        }
+        const proof = decodeProof(file.dataUrl);
+        const originalName = path.basename(file.fileName.replace(/\\/g, "/"))
+          .replace(/[\u0000-\u001f\u007f]/g, "")
+          .slice(0, 120) || `preuve${proof.extension}`;
+        return { ...proof, originalName };
+      });
+      const totalBytes = proofs.reduce((total, proof) => total + proof.bytes.length, 0);
+      if (totalBytes > MAX_PROOF_TOTAL_BYTES) {
+        throw new HttpError(413, "La taille totale des preuves ne peut pas dépasser 15 Mo.");
+      }
+      const storedProofs = proofs.map(proof => {
+        const storedName = `${crypto.randomUUID()}${proof.extension}`;
+        return { ...proof, storedName, filePath: path.join(uploadsDir, storedName) };
+      });
+      const submittedAt = new Date().toISOString();
+      const createdFiles = [];
+      try {
+        for (const proof of storedProofs) {
+          fs.writeFileSync(proof.filePath, proof.bytes, { flag: "wx" });
+          createdFiles.push(proof.filePath);
+        }
+        database.exec("BEGIN IMMEDIATE");
+        const latest = database.prepare(
+          "SELECT status FROM task_submissions WHERE task_id = ? ORDER BY id DESC LIMIT 1"
+        ).get(task.id);
+        if (latest && latest.status !== "rejected") {
+          throw new HttpError(409, "Une preuve est déjà en cours de validation ou la tâche est terminée.");
+        }
+        const result = database.prepare(`
+          INSERT INTO task_submissions
+            (task_id, user_id, submitted_at, proof_file, proof_name, proof_mime, status)
+          VALUES (?, ?, ?, ?, ?, ?, 'submitted')
+        `).run(
+          task.id, currentUser.id, submittedAt,
+          storedProofs[0].storedName, storedProofs[0].originalName, storedProofs[0].mime
+        );
+        const submissionId = Number(result.lastInsertRowid);
+        const insertProof = database.prepare(`
+          INSERT INTO submission_files (submission_id, stored_name, original_name, mime_type)
+          VALUES (?, ?, ?, ?)
+        `);
+        for (const proof of storedProofs) {
+          insertProof.run(submissionId, proof.storedName, proof.originalName, proof.mime);
+        }
+        database.prepare(`
+          INSERT INTO task_events (submission_id, actor_id, action, created_at)
+          VALUES (?, ?, 'submitted', ?)
+        `).run(submissionId, currentUser.id, submittedAt);
+        database.exec("COMMIT");
+        return sendJson(response, 201, {
+          id: submissionId,
+          status: "submitted",
+          proofCount: storedProofs.length
+        });
+      } catch (error) {
+        if (database.isTransaction) database.exec("ROLLBACK");
+        for (const filePath of createdFiles) fs.rmSync(filePath, { force: true });
+        throw error;
+      }
+    }
+
+    const proofMatch = pathname.match(/^\/api\/submissions\/(\d+)\/proof(?:s\/(\d+))?$/);
+    if (method === "GET" && proofMatch) {
+      const currentUser = requireIdentity(user);
+      const row = database.prepare(`
+        SELECT submissions.user_id, files.stored_name, files.original_name, files.mime_type
+        FROM task_submissions AS submissions
+        JOIN submission_files AS files ON files.submission_id = submissions.id
+        WHERE submissions.id = ? ${proofMatch[2] ? "AND files.id = ?" : ""}
+        ORDER BY files.id ASC
+        LIMIT 1
+      `).get(...(proofMatch[2]
+        ? [Number(proofMatch[1]), Number(proofMatch[2])]
+        : [Number(proofMatch[1])]));
+      if (!row) throw new HttpError(404, "Preuve introuvable.");
+      if (currentUser.role !== "admin" && currentUser.id !== row.user_id) {
+        throw new HttpError(403, "Cette preuve ne t'appartient pas.");
+      }
+      const filePath = path.join(uploadsDir, path.basename(row.stored_name));
+      if (!fs.existsSync(filePath)) throw new HttpError(404, "Le fichier de preuve est introuvable.");
+      const encodedName = encodeURIComponent(row.original_name)
+        .replace(/['()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+      response.writeHead(200, {
+        "Content-Type": row.mime_type,
+        "Content-Disposition": `${row.mime_type.startsWith("image/") ? "inline" : "attachment"}; filename="${path.basename(row.stored_name)}"; filename*=UTF-8''${encodedName}`,
+        "Content-Length": fs.statSync(filePath).size,
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff"
+      });
+      return fs.createReadStream(filePath).pipe(response);
+    }
+
+    const reviewMatch = pathname.match(/^\/api\/submissions\/(\d+)\/review$/);
+    if (method === "POST" && reviewMatch) {
+      const reviewer = requireAdmin(user);
+      const input = requireJsonObject(await readJson(request));
+      if (!["approved", "rejected"].includes(input.status)) {
+        throw new HttpError(400, "La décision doit être approved ou rejected.");
+      }
+      const note = typeof input.note === "string" ? input.note.trim() : "";
+      if (note.length > 500) throw new HttpError(400, "Le commentaire ne peut pas dépasser 500 caractères.");
+      const submissionId = Number(reviewMatch[1]);
+      const submission = database.prepare(
+        "SELECT id, task_id, status FROM task_submissions WHERE id = ?"
+      ).get(submissionId);
+      if (!submission) throw new HttpError(404, "Envoi introuvable.");
+      if (submission.status !== "submitted") {
+        throw new HttpError(409, "Cet envoi a déjà été traité.");
+      }
+      if (input.status === "approved") {
+        const missing = missingDependencies(getTask(submission.task_id), getApprovedTaskIds(database));
+        if (missing.length) {
+          throw new HttpError(409, `Impossible de valider : il manque ${missing.join(", ")}.`);
+        }
+      }
+      const reviewedAt = new Date().toISOString();
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        database.prepare(`
+          UPDATE task_submissions
+          SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ?
+          WHERE id = ? AND status = 'submitted'
+        `).run(input.status, reviewer.id, reviewedAt, note || null, submissionId);
+        database.prepare(`
+          INSERT INTO task_events (submission_id, actor_id, action, note, created_at)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(submissionId, reviewer.id, input.status, note || null, reviewedAt);
+        database.exec("COMMIT");
+      } catch (error) {
+        if (database.isTransaction) database.exec("ROLLBACK");
+        throw error;
+      }
+      return sendJson(response, 200, { id: submissionId, status: input.status });
+    }
+
+    return sendJson(response, 404, { error: "Route introuvable." });
+  }
+
+  const server = http.createServer(async (request, response) => {
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    response.setHeader("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+    try {
+      const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
+      const user = getIdentity(request, database);
+      if (url.pathname === "/" || url.pathname === "/index.html") {
+        if (!user) return sendRedirect(response, "/login.html");
+      }
+      if (url.pathname === "/login.html" && user) return sendRedirect(response, "/");
+      if (url.pathname === "/admin-login.html" && user) {
+        return sendRedirect(response, user.role === "admin" ? "/history.html" : "/");
+      }
+      if (url.pathname === "/history.html") {
+        if (!user) return sendRedirect(response, "/login.html");
+        if (user.role !== "admin") return sendRedirect(response, "/index.html?access=denied");
+      }
+      if (url.pathname === "/admin-users.html") {
+        if (!user) return sendRedirect(response, "/admin-login.html");
+        if (user.role !== "admin") return sendRedirect(response, "/index.html?access=denied");
+      }
+      if (url.pathname.startsWith("/api/")) {
+        await handleApi(request, response, url, user);
+        return;
+      }
+      const entry = STATIC_FILES[url.pathname];
+      if (!entry || !["GET", "HEAD"].includes(request.method)) {
+        response.writeHead(404);
+        response.end("Introuvable");
+        return;
+      }
+      const content = await fs.promises.readFile(path.join(__dirname, entry[0]));
+      response.writeHead(200, {
+        "Content-Type": entry[1],
+        "Cache-Control": "no-cache"
+      });
+      response.end(request.method === "HEAD" ? undefined : content);
+    } catch (error) {
+      if (response.headersSent) {
+        response.destroy(error);
+        return;
+      }
+      if (error instanceof URIError) {
+        sendJson(response, 400, { error: "Requête invalide." });
+        return;
+      }
+      if (!(error instanceof HttpError)) console.error(error);
+      sendJson(response, error instanceof HttpError ? error.status : 500, {
+        error: error instanceof HttpError ? error.message : "Erreur interne du serveur."
+      });
+    }
+  });
+  server.on("close", () => database.close());
+  server.adminAccessInfo = adminAccessInfo;
+  return server;
+}
+
+function decodeProof(dataUrl) {
+  if (typeof dataUrl !== "string" || dataUrl.length > Math.ceil(MAX_PROOF_FILE_BYTES * 4 / 3) + 100) {
+    throw new HttpError(413, "Chaque fichier ne peut pas dépasser 5 Mo.");
+  }
+  const match = dataUrl.match(/^data:([^;,]+);base64,([A-Za-z0-9+/]+={0,2})$/);
+  if (!match || !Object.hasOwn(PROOF_EXTENSIONS, match[1])) {
+    throw new HttpError(400, "Formats acceptés : PNG, JPEG, WebP, PDF, DOCX et TXT.");
+  }
+  const mime = match[1];
+  const bytes = Buffer.from(match[2], "base64");
+  if (!bytes.length || bytes.length > MAX_PROOF_FILE_BYTES) {
+    throw new HttpError(413, "Chaque fichier ne peut pas dépasser 5 Mo.");
+  }
+  const valid = mime === "image/png"
+    ? bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    : mime === "image/jpeg"
+      ? bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
+      : mime === "image/webp"
+        ? bytes.length >= 12 && bytes.subarray(0, 4).toString("ascii") === "RIFF"
+          && bytes.subarray(8, 12).toString("ascii") === "WEBP"
+        : mime === "application/pdf"
+          ? bytes.subarray(0, 5).toString("ascii") === "%PDF-"
+          : mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            ? bytes.length >= 4 && bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+            : mime === "text/plain";
+  if (!valid) throw new HttpError(400, "Le contenu du fichier ne correspond pas à son format déclaré.");
+  if (mime === "text/plain") {
+    try {
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      throw new HttpError(400, "Le fichier texte doit être encodé en UTF-8.");
+    }
+  }
+  return { bytes, mime, extension: PROOF_EXTENSIONS[mime] };
+}
+
+if (require.main === module) {
+  const port = Number(process.env.PORT || 3000);
+  const host = process.env.HOST || "127.0.0.1";
+  const server = createServer();
+  server.listen(port, host, () => {
+    const address = server.address();
+    console.log(`Projet Boutique disponible sur http://${host}:${address.port}`);
+    console.log(`Données et preuves enregistrées dans : ${process.env.BOUTIQUE_DATA_DIR || path.join(__dirname, "data")}`);
+    if (server.adminAccessInfo.generated) {
+      console.log(`Code commun de connexion administrateur (à conserver en privé) : ${server.adminAccessInfo.code}`);
+    }
+  });
+}
+
+module.exports = { createServer };

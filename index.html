@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Projet Boutique — Programme</title>
+<meta name="description" content="Programme de travail du projet Boutique : équipes, tâches, échéances, preuves et validations.">
+<link rel="stylesheet" href="styles.css">
+
+</head>
+<body>
+<header class="top"><div class="in">
+  <b>Projet Boutique</b>
+  <button type="button" class="menu-toggle" id="menu-toggle" aria-controls="site-sidebar" aria-expanded="false">
+    <span class="menu-icon" aria-hidden="true"></span>
+    <span>Menu</span>
+  </button>
+</div></header>
+
+<button type="button" class="sidebar-backdrop" id="sidebar-backdrop" aria-label="Fermer le menu" hidden></button>
+<aside class="site-sidebar" id="site-sidebar" role="dialog" aria-modal="true" aria-labelledby="sidebar-title" aria-hidden="true">
+  <div class="sidebar-heading">
+    <div><span>Projet Boutique</span><strong id="sidebar-title">Navigation</strong></div>
+    <button type="button" class="sidebar-close" id="sidebar-close">Retour</button>
+  </div>
+  <div class="sidebar-account">
+    <a href="/login.html" id="auth-link">Connexion</a>
+    <a href="/history.html" id="history-link" hidden>Historique</a>
+    <a href="/admin-users.html" id="admin-users-link" hidden>Comptes</a>
+    <span id="user-label" class="user-label" hidden></span>
+    <button type="button" class="logout-button" id="logout-button" hidden>Déconnexion</button>
+  </div>
+  <nav class="sidebar-links" aria-label="Sections du programme">
+    <a href="#fonctionnement">Fonctionnement</a>
+    <a href="#dates">Dates</a>
+    <a href="#vendeur">Équipe Vendeur</a>
+    <a href="#acheteur">Équipe Acheteur</a>
+    <a href="#mobile">Équipe Mobile</a>
+    <a href="#preuves">Preuves</a>
+    <a href="#dependances">Dépendances</a>
+    <a href="#finale">Tâche finale</a>
+    <a href="#suivi">Suivi</a>
+  </nav>
+</aside>
+
+<main>
+  <div class="hero">
+    <h1>Projet Boutique</h1>
+    <p>Programme de travail des trois équipes, du lundi 21 décembre 2026 au 8 février 2027.</p>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><b>6</b><span>phases, plus la tâche finale</span></div>
+    <div class="stat"><b>20</b><span>tâches d'équipe</span></div>
+    <div class="stat"><b>3</b><span>équipes en parallèle</span></div>
+    <div class="stat"><b>685</b><span>points possibles</span></div>
+  </div>
+
+  <div class="panel">
+    <p id="account-intro">Connecte-toi ou crée un compte pour envoyer les preuves de ton équipe. Les envois seront conservés dans l'historique administrateur.</p>
+    <div id="msg" class="page-message" role="status" aria-live="polite"></div>
+  </div>
+
+  <section id="fonctionnement">
+    <h2>Fonctionnement</h2>
+    <div class="panel">
+      <p><b>Chaque équipe avance à son rythme.</b> Sa tâche suivante se débloque dès que la précédente est terminée. Certaines tâches attendent aussi une tâche d'une autre équipe : c'est indiqué sur la carte, à la ligne « Attend ».</p>
+      <p><b>Points.</b> Terminée à temps : points complets. Terminée après l'échéance : moitié des points. Non terminée après l'échéance : pénalité de la moitié, jusqu'à ce qu'elle soit terminée.</p>
+      <p><b>Rôles.</b> L'administrateur suit tout, consulte l'historique et valide la tâche finale. Souhad (PO) décide du « quoi » et valide les maquettes. Darryl code le backend du projet Boutique et le relit. Germain contrôle la sécurité.</p>
+    </div>
+    <h3>Pour livrer une tâche</h3>
+    <div class="panel">
+      <ol class="steps">
+        <li>Crée une branche pour cette tâche seulement, par exemple <code>V2-creation-boutique</code>.</li>
+        <li>Une fois fini, envoie la branche sur le git et ouvre une demande de fusion vers <code>dev</code>.</li>
+        <li>Le relecteur la valide : Darryl pour le backend, Germain pour la sécurité, ou la personne désignée.</li>
+        <li>Une fois fusionnée dans <code>dev</code>, envoie les preuves sur le site. L'administrateur les vérifie et les valide dans la page Historique.</li>
+      </ol>
+      <p style="margin-top:10px">Ne jamais pousser directement sur <code>dev</code> ou <code>main</code> sans relecture.</p>
+    </div>
+  </section>
+
+  <section id="dates">
+    <h2>Dates des phases</h2>
+    <div class="panel">
+      <table class="dates">
+        <tr><th>Phase</th><th>Échéance</th></tr>
+        <tr><td>Phase 1 — Fondations</td><td>28 déc. 2026</td></tr>
+        <tr><td>Phase 2 — Création de boutique</td><td>4 janv. 2027</td></tr>
+        <tr><td>Phase 3 — Produits</td><td>11 janv. 2027</td></tr>
+        <tr><td>Phase 4 — Paiement</td><td>18 janv. 2027</td></tr>
+        <tr><td>Phase 5 — Livraison et fonds</td><td>25 janv. 2027</td></tr>
+        <tr><td>Phase 6 — Protection et compléments</td><td>1 févr. 2027</td></tr>
+        <tr><td>Tâche finale</td><td>8 févr. 2027</td></tr>
+      </table>
+    </div>
+  </section>
+
+  <section id="vendeur">
+  <h2>Équipe Vendeur</h2>
+  <p class="lead">Membres : Kwami, Abdou · 160 points au total</p>
+  <article class="card">
+  <div class="num">1</div>
+  <div class="body">
+    <h4><span class="tid">V1</span> Socle technique</h4>
+    <div class="meta">Kwami · échéance 28 déc. · <b>20 pts</b></div>
+    <p>Environnement de test en ligne, README pour lancer le projet en moins d&#x27;une heure, aucune clé dans les dépôts.</p>
+    
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>V1-socle-technique</code><ul><li>README ouvert</li><li>Terminal qui lance le projet avec le message de démarrage réussi</li><li>Fichier de configuration sans aucune valeur secrète</li></ul></div><div class="act" data-tid="V1"><div class="sub">Connecte-toi puis sélectionne la capture à envoyer.</div><div class="row"><button disabled>Envoyer la preuve</button></div></div>
+  </div>
+</article><article class="card">
+  <div class="num">2</div>
+  <div class="body">
+    <h4><span class="tid">V2</span> Création de boutique</h4>
+    <div class="meta">Abdou · échéance 4 janv. · <b>30 pts</b></div>
+    <p>Inscription par numéro et code SMS, puis boutique créée en moins de 3 minutes sur un téléphone d&#x27;entrée de gamme.</p>
+    
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>V2-creation-boutique</code><ul><li>Écran d&#x27;inscription avec saisie du code SMS</li><li>Boutique créée</li><li>Chronomètre ou horodatage sur un téléphone d&#x27;entrée de gamme (moins de 3 minutes)</li></ul></div><div class="act" data-tid="V2"><div class="lk">En attente de : V1</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">3</div>
+  <div class="body">
+    <h4><span class="tid">V3</span> Ajout de produits</h4>
+    <div class="meta">Abdou · échéance 11 janv. · <b>30 pts</b></div>
+    <p>Photo, nom et prix, un lien par produit, une boutique par compte.</p>
+    
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>V3-ajout-produits</code><ul><li>Produit ajouté avec photo, nom et prix</li><li>Lien distinct pour chaque produit</li><li>Deuxième produit avec son propre lien</li></ul></div><div class="act" data-tid="V3"><div class="lk">En attente de : V2</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">4</div>
+  <div class="body">
+    <h4><span class="tid">V4</span> Lien et page de paiement Passerelle</h4>
+    <div class="meta">Kwami · échéance 18 janv. · <b>40 pts</b></div>
+    <p>Paiement Mobile Money ou carte via Passerelle, montants en FCFA entiers calculés côté serveur.</p>
+    
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>V4-page-paiement</code><ul><li>Page de paiement avec montant en FCFA entier</li><li>Paiement de test confirmé dans le tableau de Passerelle</li><li>Requête serveur montrant que le montant est calculé côté serveur</li></ul></div><div class="act" data-tid="V4"><div class="lk">En attente de : V3</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">5</div>
+  <div class="body">
+    <h4><span class="tid">V5</span> Versement des fonds</h4>
+    <div class="meta">Kwami · échéance 25 janv. · <b>40 pts</b></div>
+    <p>Fonds versés au vendeur une fois la livraison confirmée, avec demande de remboursement et litige.</p>
+    <div class="dep">Attend : A5</div>
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>V5-versement-fonds</code><ul><li>Statut « livraison confirmée » puis « fonds versés »</li><li>Demande de remboursement ou de litige</li><li>Deux comptes de test : le vendeur ne voit pas les données de l&#x27;autre</li></ul></div><div class="act" data-tid="V5"><div class="lk">En attente de : V4, A5</div></div>
+  </div>
+</article>
+</section>
+  <section id="acheteur">
+  <h2>Équipe Acheteur</h2>
+  <p class="lead">Membres : Wassi, Irène · 215 points au total</p>
+  <article class="card">
+  <div class="num">1</div>
+  <div class="body">
+    <h4><span class="tid">A1</span> Page d&#x27;accueil acheteur</h4>
+    <div class="meta">Wassi · échéance 28 déc. · <b>20 pts</b></div>
+    <p>Affichée sur mobile et ordinateur, avec accès à la création de boutique.</p>
+    
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>A1-page-accueil</code><ul><li>Page d&#x27;accueil sur mobile</li><li>Page d&#x27;accueil sur ordinateur</li><li>Bouton vers la création de boutique</li></ul></div><div class="act" data-tid="A1"><div class="sub">Connecte-toi puis sélectionne la capture à envoyer.</div><div class="row"><button disabled>Envoyer la preuve</button></div></div>
+  </div>
+</article><article class="card">
+  <div class="num">2</div>
+  <div class="body">
+    <h4><span class="tid">A2</span> Page boutique publique</h4>
+    <div class="meta">Irène · échéance 4 janv. · <b>25 pts</b></div>
+    <p>Le lien de boutique affiche la boutique du vendeur, sur mobile comme sur ordinateur.</p>
+    <div class="dep">Attend : V2</div>
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>A2-page-boutique</code><ul><li>Lien de boutique avec les produits, sur mobile</li><li>Même lien sur ordinateur</li></ul></div><div class="act" data-tid="A2"><div class="lk">En attente de : A1, V2</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">3</div>
+  <div class="body">
+    <h4><span class="tid">A3</span> Panier</h4>
+    <div class="meta">Wassi · échéance 11 janv. · <b>30 pts</b></div>
+    <p>L&#x27;acheteur ajoute des produits à son panier et voit le total en FCFA.</p>
+    <div class="dep">Attend : V3</div>
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>A3-panier</code><ul><li>Deux produits ajoutés au panier</li><li>Total en FCFA exact</li></ul></div><div class="act" data-tid="A3"><div class="lk">En attente de : A2, V3</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">4</div>
+  <div class="body">
+    <h4><span class="tid">A4</span> Paiement acheteur</h4>
+    <div class="meta">Wassi · échéance 18 janv. · <b>40 pts</b></div>
+    <p>Paiement en Mobile Money ou carte, sans numéro de carte stocké.</p>
+    <div class="dep">Attend : V4</div>
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>A4-paiement-acheteur</code><ul><li>Choix Mobile Money ou carte</li><li>Paiement de test confirmé</li><li>Données de test sans aucun numéro de carte</li></ul></div><div class="act" data-tid="A4"><div class="lk">En attente de : A3, V4</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">5</div>
+  <div class="body">
+    <h4><span class="tid">A5</span> Suivi de commande</h4>
+    <div class="meta">Irène · échéance 25 janv. · <b>30 pts</b></div>
+    <p>L&#x27;acheteur suit la préparation puis la livraison, et confirme la réception.</p>
+    
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>A5-suivi-commande</code><ul><li>Statut « préparation »</li><li>Statut « en livraison »</li><li>Statut « réception confirmée »</li></ul></div><div class="act" data-tid="A5"><div class="lk">En attente de : A4</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">6</div>
+  <div class="body">
+    <h4><span class="tid">A6</span> Protection de l&#x27;acheteur</h4>
+    <div class="meta">Wassi · échéance 1 févr. · <b>40 pts</b></div>
+    <p>Garantie affichée avant paiement, demande de remboursement si l&#x27;article n&#x27;est pas reçu ou non satisfaisant, fonds retenus jusqu&#x27;à confirmation.</p>
+    
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>A6-protection-acheteur</code><ul><li>Garantie affichée avant paiement</li><li>Demande de remboursement</li><li>Fonds retenus jusqu&#x27;à confirmation</li></ul></div><div class="act" data-tid="A6"><div class="lk">En attente de : A5</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">7</div>
+  <div class="body">
+    <h4><span class="tid">A7</span> Frais de livraison payés avec la commande</h4>
+    <div class="meta">Irène · échéance 1 févr. · <b>30 pts</b></div>
+    <p>Les frais de livraison sont affichés et payés avec la commande, sans négociation à la porte. Livraison par transporteurs partenaires.</p>
+    
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>A7-frais-livraison</code><ul><li>Frais affichés avant paiement</li><li>Total final incluant les frais</li><li>Commande sans négociation à la porte</li></ul></div><div class="act" data-tid="A7"><div class="lk">En attente de : A6</div></div>
+  </div>
+</article>
+</section>
+  <section id="mobile">
+  <h2>Équipe Mobile et suivi</h2>
+  <p class="lead">Membres : Bienvenu, Souhad · 210 points au total</p>
+  <article class="card">
+  <div class="num">1</div>
+  <div class="body">
+    <h4><span class="tid">M1</span> Maquette de l&#x27;app vendeur</h4>
+    <div class="meta">Bienvenu · échéance 28 déc. · <b>20 pts</b></div>
+    <p>Écrans validés par Souhad avant tout développement.</p>
+    
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>M1-maquette-app</code><ul><li>Chaque écran exporté</li><li>Message de validation de Souhad</li></ul></div><div class="act" data-tid="M1"><div class="sub">Connecte-toi puis sélectionne la capture à envoyer.</div><div class="row"><button disabled>Envoyer la preuve</button></div></div>
+  </div>
+</article><article class="card">
+  <div class="num">2</div>
+  <div class="body">
+    <h4><span class="tid">M2</span> Connexion de l&#x27;app vendeur</h4>
+    <div class="meta">Bienvenu · échéance 4 janv. · <b>25 pts</b></div>
+    <p>Connexion et accès à la boutique fonctionnels sur l&#x27;environnement de test.</p>
+    <div class="dep">Attend : V2</div>
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>M2-connexion-app</code><ul><li>Écran de connexion</li><li>Accès à la boutique</li><li>App lancée sur téléphone avec la version de test</li></ul></div><div class="act" data-tid="M2"><div class="lk">En attente de : M1, V2</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">3</div>
+  <div class="body">
+    <h4><span class="tid">M3</span> Mini-boutique mobile</h4>
+    <div class="meta">Bienvenu · échéance 11 janv. · <b>30 pts</b></div>
+    <p>La boutique du vendeur s&#x27;ouvre et se partage depuis le téléphone.</p>
+    <div class="dep">Attend : V2, V3</div>
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>M3-mini-boutique</code><ul><li>Boutique ouverte depuis le téléphone</li><li>Menu de partage du lien</li></ul></div><div class="act" data-tid="M3"><div class="lk">En attente de : M2, V2, V3</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">4</div>
+  <div class="body">
+    <h4><span class="tid">M4</span> Bot de commande WhatsApp</h4>
+    <div class="meta">Souhad · échéance 18 janv. · <b>40 pts</b></div>
+    <p>Une commande passée par message est enregistrée avec sa source.</p>
+    <div class="dep">Attend : V3, V4</div>
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>M4-bot-whatsapp</code><ul><li>Conversation de test complète</li><li>Commande enregistrée avec sa source WhatsApp</li></ul></div><div class="act" data-tid="M4"><div class="lk">En attente de : M3, V3, V4</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">5</div>
+  <div class="body">
+    <h4><span class="tid">M5</span> Notifications de commande</h4>
+    <div class="meta">Bienvenu · échéance 25 janv. · <b>30 pts</b></div>
+    <p>Le vendeur reçoit une alerte à chaque commande et à chaque confirmation de livraison.</p>
+    <div class="dep">Attend : V4</div>
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>M5-notifications</code><ul><li>Alerte à la nouvelle commande</li><li>Alerte à la confirmation de livraison</li></ul></div><div class="act" data-tid="M5"><div class="lk">En attente de : M4, V4</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">6</div>
+  <div class="body">
+    <h4><span class="tid">M6</span> Produits numériques</h4>
+    <div class="meta">Bienvenu · échéance 1 févr. · <b>30 pts</b></div>
+    <p>Un produit numérique n&#x27;est livré qu&#x27;après confirmation du paiement.</p>
+    <div class="dep">Attend : V4</div>
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>M6-produits-numeriques</code><ul><li>Produit numérique bloqué avant paiement</li><li>Produit livré après paiement confirmé</li></ul></div><div class="act" data-tid="M6"><div class="lk">En attente de : M5, V4</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">7</div>
+  <div class="body">
+    <h4><span class="tid">M7</span> Liens TikTok et source des commandes</h4>
+    <div class="meta">Souhad · échéance 1 févr. · <b>25 pts</b></div>
+    <p>Chaque commande garde sa source : WhatsApp, TikTok ou lien direct.</p>
+    
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>M7-liens-tiktok</code><ul><li>Lien TikTok avec sa source</li><li>Commande affichant la source TikTok</li></ul></div><div class="act" data-tid="M7"><div class="lk">En attente de : M6</div></div>
+  </div>
+</article><article class="card">
+  <div class="num">8</div>
+  <div class="body">
+    <h4><span class="tid">M8</span> Nom du produit tranché</h4>
+    <div class="meta">Souhad · échéance 1 févr. · <b>10 pts</b></div>
+    <p>Nom choisi par Souhad et la direction, avec sa garantie associée, avant la mise en ligne.</p>
+    
+    <div class="preuves"><b>Captures à envoyer</b> · branche <code>M8-nom-produit</code><ul><li>Décision écrite de Souhad et de la direction</li></ul></div><div class="act" data-tid="M8"><div class="lk">En attente de : M7</div></div>
+  </div>
+</article>
+</section>
+
+  <section id="preuves">
+    <h2>Preuves et envoi sur git</h2>
+    <h3>Règles pour toutes les captures</h3>
+    <div class="panel">
+      <ul>
+        <li>Montrer l'adresse de l'environnement de test, jamais la version réelle du site.</li>
+        <li>Montrer la date et l'heure, ou un horodatage visible.</li>
+        <li>Utiliser des comptes et paiements de test, jamais de vrais clients ni de vraies cartes.</li>
+        <li>Flouter tout mot de passe, clé, numéro de carte ou donnée personnelle.</li>
+        <li>Une capture par critère de validation, nommée <code>ID-n-description.png</code>, par exemple <code>V2-1-inscription.png</code>.</li>
+      </ul>
+    </div>
+    <h3>Procédure git pour chaque tâche</h3>
+    <div class="panel">
+      <ol class="steps">
+        <li><code>git checkout dev</code> puis <code>git pull</code></li>
+        <li><code>git checkout -b V2-creation-boutique</code> (une branche par tâche, nommée avec son identifiant)</li>
+        <li>Travailler, puis <code>git add .</code> et <code>git commit -m "V2 : création de boutique"</code></li>
+        <li><code>git push -u origin V2-creation-boutique</code></li>
+        <li>Ouvrir une demande de fusion vers <code>dev</code>, titre « V2 — Création de boutique ». Coller les captures dans la description et cocher les critères.</li>
+        <li>Le relecteur valide : Darryl pour le backend, Germain pour la sécurité, ou la personne désignée.</li>
+        <li>Fusionner dans <code>dev</code> seulement après relecture.</li>
+        <li>Connecte-toi sur le site et envoie la preuve depuis la carte de la tâche. L'administrateur la valide ou la refuse dans la page Historique.</li>
+      </ol>
+    </div>
+    <h3>Tâche finale F1</h3>
+    <div class="panel">
+      <p>Pas de branche de fonctionnalité. Une capture par étape du parcours, dans l'ordre : création de boutique, ajout de produit, partage du lien, commande, paiement, suivi, versement des fonds. Ajouter la validation de Germain (sécurité) et celle de Darryl (backend). Enfin, fusionner <code>dev</code> dans <code>main</code>.</p>
+    </div>
+  </section>
+
+  <section id="dependances">
+    <h2>Dépendances entre équipes</h2>
+    <div class="panel">
+      <p>A2, page boutique publique (Irène), attend V2, création de boutique (Abdou).</p>
+      <p>M2, connexion de l'app (Bienvenu), attend V2.</p>
+      <p>A3, panier (Wassi), attend V3, ajout de produits (Abdou).</p>
+      <p>M3, mini-boutique mobile (Bienvenu), attend V2 et V3.</p>
+      <p>A4, paiement acheteur (Wassi), attend V4, page de paiement Passerelle (Kwami).</p>
+      <p>M4, bot WhatsApp (Souhad), attend V3 et V4.</p>
+      <p>M5, notifications (Bienvenu), attend V4. M6, produits numériques (Bienvenu), attend V4.</p>
+      <p>V5, versement des fonds (Kwami), attend A5, suivi de commande (Irène).</p>
+    </div>
+  </section>
+
+  <section id="finale">
+    <h2>Tâche finale</h2>
+    <article class="card final">
+      <div class="num">F</div>
+      <div class="body">
+        <h4><span class="tid">F1</span> Parcours complet de bout en bout</h4>
+        <div class="meta">Responsable du projet · échéance 8 févr. · <b>100 pts</b></div>
+        <p>Un vendeur crée sa boutique en moins de 3 minutes, ajoute un produit, partage le lien. Un acheteur commande, paie, suit sa livraison. Le vendeur reçoit ses fonds après confirmation. Passage de Germain et validation de Darryl obligatoires.</p>
+        <div class="dep">Se débloque quand toute la phase 5 est terminée.</div>
+        <div class="preuves"><b>Captures à envoyer</b><ul><li>Création de boutique</li><li>Ajout de produit</li><li>Partage du lien</li><li>Commande</li><li>Paiement</li><li>Suivi</li><li>Versement des fonds</li></ul>Validation de Germain (sécurité) et de Darryl (backend). Fusion de <code>dev</code> dans <code>main</code>.</div>
+        <div class="act" data-tid="F1"><div class="lk">En attente de : A6, A7, M6, M7, M8</div></div>
+      </div>
+    </article>
+  </section>
+
+  <section id="suivi">
+    <h2>Suivi</h2>
+    <div class="panel">
+      <p>Les travaux envoyés attendent ici la vérification de l'administrateur. Une fois traités, ils apparaissent dans l'historique.</p>
+      <p>Les administrateurs Bienvenu et Souhad peuvent consulter les preuves et les valider ou les refuser.</p>
+      <a class="cta" id="account-cta" href="/login.html">Se connecter / s'inscrire</a>
+      <p class="account-state" id="account-state" role="status" hidden></p>
+    </div>
+    <div class="panel review-queue-panel" id="review-queue-panel" hidden>
+      <div class="history-top">
+        <h3>Travaux envoyés à vérifier</h3>
+        <button type="button" class="form-button" id="refresh-review-queue">Actualiser</button>
+      </div>
+      <p id="review-queue-message" class="page-message" role="status" aria-live="polite"></p>
+      <div id="review-queue-list"></div>
+    </div>
+  </section>
+
+  <footer>Projet Boutique · programme de travail</footer>
+</main>
+<script src="script.js" defer></script>
+
+</body>
+</html>

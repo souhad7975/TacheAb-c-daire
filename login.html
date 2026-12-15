@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connexion utilisateur — Projet Boutique</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="login.js" defer></script>
+</head>
+<body>
+  <header class="top"><div class="in">
+    <b>Projet Boutique</b>
+    <a href="/admin-login.html" aria-label="Connexion administrateur" title="Connexion administrateur">Admin</a>
+  </div></header>
+  <main class="auth-main">
+    <section class="auth-card" id="login-panel">
+      <h1>Connexion utilisateur</h1>
+      <p class="lead">Connecte-toi pour accéder au programme et envoyer les preuves de ton équipe.</p>
+      <form class="auth-form" id="login-form">
+        <label>Nom d'utilisateur<input name="username" autocomplete="username" required></label>
+        <label>Mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="form-button" type="submit">Se connecter</button>
+      </form>
+      <p class="auth-switch">Pas encore de compte ? <button type="button" id="show-register">Créer un compte utilisateur</button></p>
+    </section>
+
+    <section class="auth-card" id="register-panel" hidden>
+      <h1>Créer un compte utilisateur</h1>
+      <p class="lead">L'inscription est ouverte pour les comptes utilisateur. Les noms Kwami, Abdou, Wassi et Irène sont réservés : demande à un administrateur de créer ces comptes. Chaque personne ne peut envoyer que les tâches qui lui sont assignées. L'inscription ne peut pas créer un administrateur.</p>
+      <form class="auth-form" id="register-form">
+        <label>Nom affiché<input name="displayName" autocomplete="name" required minlength="2" maxlength="50"></label>
+        <label>Nom d'utilisateur<input name="username" autocomplete="username" required minlength="3" maxlength="30"></label>
+        <label>Équipe
+          <select name="team" required>
+            <option value="vendeur">Vendeur</option>
+            <option value="acheteur">Acheteur</option>
+            <option value="mobile">Mobile et suivi</option>
+          </select>
+        </label>
+        <label>Mot de passe (12 caractères minimum)<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128"></label>
+        <button class="form-button" type="submit">Créer mon compte</button>
+      </form>
+      <p class="auth-switch">Tu as déjà un compte ? <button type="button" id="show-login">Se connecter</button></p>
+    </section>
+    <p class="auth-message" id="auth-message" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

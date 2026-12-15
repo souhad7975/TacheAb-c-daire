@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Historique des tâches — Projet Boutique</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="history.js" defer></script>
+</head>
+<body>
+  <header class="top"><div class="in">
+    <b>Projet Boutique</b>
+    <a href="/">Programme</a>
+    <a href="/#suivi">Suivi</a>
+    <a href="/admin-users.html" aria-label="Comptes utilisateurs" title="Comptes utilisateurs">Comptes</a>
+    <span id="admin-label" class="user-label"></span>
+    <button type="button" class="logout-button" id="logout-button">Déconnexion</button>
+  </div></header>
+  <main class="history-main">
+    <div class="history-top">
+      <div>
+        <h1>Historique des tâches</h1>
+        <p class="lead">Les travaux vérifiés, validés ou refusés, du plus récent au plus ancien.</p>
+      </div>
+      <button type="button" class="form-button" id="refresh-history">Actualiser</button>
+    </div>
+    <p class="auth-message" id="history-message" role="status" aria-live="polite"></p>
+    <div id="history-list"></div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "name": "boutique-site",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Programme et suivi sécurisé du projet Boutique",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}

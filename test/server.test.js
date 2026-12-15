@@ -1,0 +1,378 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { after, before, test } = require("node:test");
+const { createServer } = require("../server");
+
+let server;
+let dataDir;
+let baseUrl;
+let adminCode;
+
+async function postJson(route, body, cookie) {
+  return fetch(`${baseUrl}${route}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(cookie ? { Cookie: cookie } : {})
+    },
+    body: JSON.stringify(body)
+  });
+}
+
+function sessionCookie(response) {
+  const value = response.headers.get("set-cookie");
+  assert.ok(value, "expected the server to set a session cookie");
+  assert.match(value, /HttpOnly/);
+  assert.match(value, /SameSite=Strict/);
+  return value.split(";")[0];
+}
+
+before(async () => {
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "boutique-test-"));
+  server = createServer({ dataDir });
+  assert.equal(server.adminAccessInfo.generated, true);
+  adminCode = server.adminAccessInfo.code;
+  assert.equal(typeof adminCode, "string");
+  assert.ok(adminCode.length >= 12);
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(async () => {
+  if (server) await new Promise(resolve => server.close(resolve));
+  if (dataDir) fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test("separates logins, protects the program, and preserves admin-only task history", async () => {
+  const anonymousProgram = await fetch(`${baseUrl}/`, { redirect: "manual" });
+  assert.equal(anonymousProgram.status, 303);
+  assert.equal(anonymousProgram.headers.get("location"), "/login.html");
+  const anonymousIndex = await fetch(`${baseUrl}/index.html`, { redirect: "manual" });
+  assert.equal(anonymousIndex.status, 303);
+  assert.equal(anonymousIndex.headers.get("location"), "/login.html");
+
+  const anonymousTasks = await fetch(`${baseUrl}/api/tasks`);
+  assert.equal(anonymousTasks.status, 401);
+
+  const adminLoginPage = await fetch(`${baseUrl}/admin-login.html`);
+  assert.equal(adminLoginPage.status, 200);
+  const adminLoginHtml = await adminLoginPage.text();
+  assert.match(adminLoginHtml, /<select name="username"/);
+  assert.match(adminLoginHtml, /name="code"/);
+  const userLoginPage = await fetch(`${baseUrl}/login.html`);
+  assert.match(await userLoginPage.text(), /href="\/admin-login\.html" aria-label="Connexion administrateur"/);
+
+  const adminLoginWithoutCode = await postJson("/api/admin-login", {
+    username: "bienvenu"
+  });
+  assert.equal(adminLoginWithoutCode.status, 401);
+
+  const unauthorizedAdminName = await postJson("/api/admin-login", {
+    username: "intruder",
+    code: adminCode
+  });
+  assert.equal(unauthorizedAdminName.status, 401);
+
+  const bienvenuResponse = await postJson("/api/admin-login", {
+    username: "bienvenu",
+    code: adminCode
+  });
+  assert.equal(bienvenuResponse.status, 200);
+  const adminCookie = sessionCookie(bienvenuResponse);
+  const bienvenu = (await bienvenuResponse.json()).user;
+  assert.equal(bienvenu.username, "Bienvenu");
+  assert.equal(bienvenu.displayName, "Bienvenu");
+  assert.equal(bienvenu.role, "admin");
+
+  const adminProgram = await fetch(`${baseUrl}/index.html`, {
+    headers: { Cookie: adminCookie }
+  });
+  assert.equal(adminProgram.status, 200);
+  const adminProgramHtml = await adminProgram.text();
+  assert.match(adminProgramHtml, /id="menu-toggle"/);
+  assert.match(adminProgramHtml, /id="sidebar-close">Retour<\/button>/);
+  const sidebarNavigation = adminProgramHtml.match(/<nav class="sidebar-links"[\s\S]*?<\/nav>/);
+  assert.ok(sidebarNavigation);
+  assert.deepEqual(
+    [...sidebarNavigation[0].matchAll(/href="#([^"]+)"/g)].map(match => match[1]),
+    ["fonctionnement", "dates", "vendeur", "acheteur", "mobile", "preuves", "dependances", "finale", "suivi"]
+  );
+
+  const souhadLogin = await postJson("/api/admin-login", {
+    username: "souhad",
+    code: adminCode
+  });
+  assert.equal(souhadLogin.status, 200);
+  assert.equal((await souhadLogin.json()).user.username, "Souhad");
+  const souhadCookie = sessionCookie(souhadLogin);
+
+  const adminOnUserLogin = await postJson("/api/login", {
+    username: "Bienvenu",
+    password: adminCode
+  });
+  assert.equal(adminOnUserLogin.status, 401);
+
+  const userOnAdminLogin = await postJson("/api/admin-login", {
+    username: "kwami",
+    code: "incorrect-shared-code"
+  });
+  assert.equal(userOnAdminLogin.status, 401);
+
+  const adminHistoryPage = await fetch(`${baseUrl}/history.html`, {
+    headers: { Cookie: adminCookie }
+  });
+  assert.equal(adminHistoryPage.status, 200);
+  const adminAccountsPage = await fetch(`${baseUrl}/admin-users.html`, {
+    headers: { Cookie: adminCookie }
+  });
+  assert.equal(adminAccountsPage.status, 200);
+
+  const reservedSignup = await postJson("/api/register", {
+    username: "Kwami",
+    displayName: "Kwami",
+    password: "KwamiUserPass123!",
+    team: "vendeur"
+  });
+  assert.equal(reservedSignup.status, 403);
+
+  const userResponse = await postJson("/api/register", {
+    username: "candidate",
+    displayName: "Autre utilisateur",
+    password: "StrongUserPass123!",
+    team: "vendeur",
+    role: "admin"
+  });
+  assert.equal(userResponse.status, 201);
+  const userCookie = sessionCookie(userResponse);
+  assert.equal((await userResponse.json()).user.role, "user");
+
+  const assignedAccounts = [
+    { username: "Kwami", displayName: "Kwami", password: "KwamiUserPass123!", team: "vendeur" },
+    { username: "Abdou", displayName: "Abdou", password: "AbdouUserPass123!", team: "vendeur" },
+    { username: "Wassi", displayName: "Wassi", password: "WassiUserPass123!", team: "acheteur" },
+    { username: "irene", displayName: "Irène", password: "IreneUserPass123!", team: "acheteur" }
+  ];
+  const userCookies = {};
+  for (const account of assignedAccounts) {
+    const created = await postJson("/api/admin/users", account, adminCookie);
+    assert.equal(created.status, 201);
+    assert.equal((await created.json()).user.role, "user");
+    const login = await postJson("/api/login", {
+      username: account.username,
+      password: account.password
+    });
+    assert.equal(login.status, 200);
+    userCookies[account.username.toLowerCase()] = sessionCookie(login);
+  }
+
+  const assignedUserOnAdminLogin = await postJson("/api/admin-login", {
+    username: "Kwami",
+    code: adminCode
+  });
+  assert.equal(assignedUserOnAdminLogin.status, 401);
+
+  const usersList = await fetch(`${baseUrl}/api/admin/users`, {
+    headers: { Cookie: adminCookie }
+  });
+  const userListResult = await usersList.json();
+  assert.equal(userListResult.users.length, 5);
+  assert.deepEqual(
+    userListResult.expectedAssignees.map(person => person.name).sort(),
+    ["Abdou", "Irène", "Kwami", "Wassi"]
+  );
+
+  const adminCreatedUser = await postJson("/api/admin/users", {
+    username: "managed-user",
+    displayName: "Compte ajouté par admin",
+    password: "ManagedUserPass123!",
+    team: "mobile",
+    role: "admin"
+  }, adminCookie);
+  assert.equal(adminCreatedUser.status, 201);
+  assert.equal((await adminCreatedUser.json()).user.role, "user");
+
+  const historyResponse = await fetch(`${baseUrl}/api/history`, {
+    headers: { Cookie: userCookie }
+  });
+  assert.equal(historyResponse.status, 403);
+  const reviewQueueResponse = await fetch(`${baseUrl}/api/review-queue`, {
+    headers: { Cookie: userCookie }
+  });
+  assert.equal(reviewQueueResponse.status, 403);
+  const historyPage = await fetch(`${baseUrl}/history.html`, {
+    headers: { Cookie: userCookie },
+    redirect: "manual"
+  });
+  assert.equal(historyPage.status, 303);
+  assert.equal(historyPage.headers.get("location"), "/index.html?access=denied");
+  const adminUsersPage = await fetch(`${baseUrl}/admin-users.html`, {
+    headers: { Cookie: userCookie },
+    redirect: "manual"
+  });
+  assert.equal(adminUsersPage.status, 303);
+  assert.equal(adminUsersPage.headers.get("location"), "/index.html?access=denied");
+
+  const adminPageForUser = await fetch(`${baseUrl}/admin-login.html`, {
+    headers: { Cookie: userCookie },
+    redirect: "manual"
+  });
+  assert.equal(adminPageForUser.status, 303);
+  assert.equal(adminPageForUser.headers.get("location"), "/");
+
+  const userProgram = await fetch(`${baseUrl}/`, { headers: { Cookie: userCookie } });
+  assert.equal(userProgram.status, 200);
+
+  const userAdminAccounts = await fetch(`${baseUrl}/api/admin/users`, {
+    headers: { Cookie: userCookie }
+  });
+  assert.equal(userAdminAccounts.status, 403);
+
+  const wrongTeamSubmission = await postJson("/api/submissions", {
+    taskId: "A1",
+    fileName: "proof.png",
+    dataUrl: "invalid"
+  }, userCookies.kwami);
+  assert.equal(wrongTeamSubmission.status, 403);
+
+  const wrongOwnerSubmission = await postJson("/api/submissions", {
+    taskId: "V2",
+    fileName: "proof.png",
+    dataUrl: "invalid"
+  }, userCookies.kwami);
+  assert.equal(wrongOwnerSubmission.status, 403);
+
+  const blockedTask = await postJson("/api/submissions", {
+    taskId: "V2",
+    fileName: "proof.png",
+    dataUrl: "invalid"
+  }, userCookies.abdou);
+  assert.equal(blockedTask.status, 409);
+  assert.match((await blockedTask.json()).error, /V1/);
+
+  const tooManyProofs = await postJson("/api/submissions", {
+    taskId: "V1",
+    files: Array.from({ length: 6 }, (_, index) => ({
+      fileName: `proof-${index}.txt`,
+      dataUrl: "data:text/plain;base64,cHJldXZl"
+    }))
+  }, userCookies.kwami);
+  assert.equal(tooManyProofs.status, 400);
+
+  const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+  const pdf = `data:application/pdf;base64,${Buffer.from("%PDF-1.4\npreuve\n%%EOF").toString("base64")}`;
+  const docx = "data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,UEsDBA==";
+  const text = "data:text/plain;base64,cHJldXZl";
+  const firstSubmission = await postJson("/api/submissions", {
+    taskId: "V1",
+    files: [
+      { fileName: "proof.png", dataUrl: png },
+      { fileName: "rapport.pdf", dataUrl: pdf },
+      { fileName: "rapport.docx", dataUrl: docx },
+      { fileName: "notes.txt", dataUrl: text }
+    ]
+  }, userCookies.kwami);
+  assert.equal(firstSubmission.status, 201);
+  const submission = await firstSubmission.json();
+  assert.equal(submission.proofCount, 4);
+
+  const pendingQueue = await fetch(`${baseUrl}/api/review-queue`, {
+    headers: { Cookie: adminCookie }
+  });
+  const records = (await pendingQueue.json()).records;
+  assert.equal(records.length, 1);
+  assert.equal(records[0].display_name, "Kwami");
+  assert.equal(records[0].task_assignee, "Kwami");
+  assert.equal(records[0].task_title, "Socle technique");
+  assert.equal(records[0].task_points, 20);
+  assert.equal(records[0].task_due_at, "2026-12-28");
+  assert.equal(records[0].proof_name, "proof.png");
+  assert.equal(records[0].proofs.length, 4);
+  assert.deepEqual(records[0].proofs.map(proof => proof.name), [
+    "proof.png", "rapport.pdf", "rapport.docx", "notes.txt"
+  ]);
+  assert.equal(records[0].status, "submitted");
+  assert.equal(records[0].events[0].action, "submitted");
+  const souhadQueue = await fetch(`${baseUrl}/api/review-queue`, {
+    headers: { Cookie: souhadCookie }
+  });
+  assert.equal(souhadQueue.status, 200);
+  assert.equal((await souhadQueue.json()).records.length, 1);
+  const pendingHistory = await fetch(`${baseUrl}/api/history`, {
+    headers: { Cookie: adminCookie }
+  });
+  assert.deepEqual((await pendingHistory.json()).records, []);
+
+  const textProof = records[0].proofs.find(proof => proof.name === "notes.txt");
+  const textProofResponse = await fetch(`${baseUrl}${textProof.url}`, {
+    headers: { Cookie: adminCookie }
+  });
+  assert.equal(textProofResponse.status, 200);
+  assert.equal(textProofResponse.headers.get("content-type"), "text/plain");
+  assert.equal(textProofResponse.headers.get("content-disposition").split(";")[0], "attachment");
+  assert.equal(await textProofResponse.text(), "preuve");
+
+  const rejection = await postJson(`/api/submissions/${submission.id}/review`, {
+    status: "rejected",
+    note: "Image trop floue"
+  }, adminCookie);
+  assert.equal(rejection.status, 200);
+
+  const privateProof = await fetch(`${baseUrl}${records[0].proofs[1].url}`, {
+    headers: { Cookie: userCookies.wassi }
+  });
+  assert.equal(privateProof.status, 403);
+
+  const replacementSubmission = await postJson("/api/submissions", {
+    taskId: "V1",
+    fileName: "proof-replacement.png",
+    dataUrl: png
+  }, userCookies.kwami);
+  assert.equal(replacementSubmission.status, 201);
+  const replacement = await replacementSubmission.json();
+  const approval = await postJson(`/api/submissions/${replacement.id}/review`, {
+    status: "approved",
+    note: "Preuve vérifiée"
+  }, adminCookie);
+  assert.equal(approval.status, 200);
+
+  const nextTask = await postJson("/api/submissions", {
+    taskId: "V2",
+    fileName: "second-proof.png",
+    dataUrl: png
+  }, userCookies.abdou);
+  assert.equal(nextTask.status, 201);
+
+  const finalHistory = await fetch(`${baseUrl}/api/history`, {
+    headers: { Cookie: adminCookie }
+  });
+  const finalRecords = (await finalHistory.json()).records;
+  assert.equal(finalRecords.length, 2);
+  assert.equal(finalRecords[0].events.length, 2);
+  assert.equal(finalRecords[0].status, "approved");
+  assert.equal(finalRecords[0].review_note, "Preuve vérifiée");
+  assert.equal(finalRecords[1].status, "rejected");
+  assert.equal(finalRecords[1].events.length, 2);
+  assert.equal(finalRecords[1].review_note, "Image trop floue");
+  const remainingQueue = await fetch(`${baseUrl}/api/review-queue`, {
+    headers: { Cookie: adminCookie }
+  });
+  const remainingRecords = (await remainingQueue.json()).records;
+  assert.equal(remainingRecords.length, 1);
+  assert.equal(remainingRecords[0].task_id, "V2");
+  assert.equal(remainingRecords[0].status, "submitted");
+
+  await new Promise(resolve => server.close(resolve));
+  server = createServer({ dataDir });
+  assert.equal(server.adminAccessInfo.generated, false);
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const sharedCodeAfterRestart = await postJson("/api/admin-login", {
+    username: "souhad",
+    code: adminCode
+  });
+  assert.equal(sharedCodeAfterRestart.status, 200);
+});

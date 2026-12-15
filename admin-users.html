@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comptes utilisateurs — Projet Boutique</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="admin-users.js" defer></script>
+</head>
+<body>
+  <header class="top"><div class="in">
+    <b>Administration</b>
+    <a href="/">Programme</a>
+    <a href="/history.html">Historique</a>
+    <span id="admin-label" class="user-label"></span>
+    <button type="button" class="logout-button" id="logout-button">Déconnexion</button>
+  </div></header>
+  <main class="auth-main">
+    <section class="panel">
+      <h1>Comptes utilisateurs</h1>
+      <p id="user-count" class="lead">Chargement…</p>
+      <p id="expected-people" class="history-meta"></p>
+      <ul id="user-list"></ul>
+    </section>
+    <section class="auth-card">
+      <h2>Créer un compte utilisateur</h2>
+      <p class="lead">Le compte ne peut pas obtenir les droits administrateur. Remets le mot de passe à son titulaire en privé.</p>
+      <form class="auth-form" id="create-user-form">
+        <label>Nom affiché<input name="displayName" required minlength="2" maxlength="50"></label>
+        <label>Nom d'utilisateur<input name="username" required minlength="3" maxlength="30"></label>
+        <label>Équipe
+          <select name="team" required>
+            <option value="vendeur">Vendeur</option>
+            <option value="acheteur">Acheteur</option>
+            <option value="mobile">Mobile et suivi</option>
+          </select>
+        </label>
+        <label>Mot de passe provisoire (12 caractères minimum)<input name="password" type="password" required minlength="12" maxlength="128"></label>
+        <button class="form-button" type="submit">Créer le compte</button>
+      </form>
+      <p class="auth-message" id="users-message" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+</body>
+</html>

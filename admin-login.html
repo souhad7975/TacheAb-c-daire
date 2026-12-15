@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connexion administrateur — Projet Boutique</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="admin-login.js" defer></script>
+</head>
+<body>
+  <header class="top"><div class="in">
+    <b>Administration</b>
+    <a href="/login.html" aria-label="Espace utilisateur" title="Espace utilisateur">Utilisateur</a>
+  </div></header>
+  <main class="auth-main">
+    <section class="auth-card" id="admin-login-panel">
+      <h1>Connexion administrateur</h1>
+      <p class="lead">Choisis ton nom puis saisis le code commun réservé à Bienvenu et Souhad.</p>
+      <form class="auth-form" id="admin-login-form">
+        <label>Administrateur
+          <select name="username" id="admin-name" autocomplete="username" required>
+            <option value="bienvenu">Bienvenu</option>
+            <option value="souhad">Souhad</option>
+          </select>
+        </label>
+        <label>Code administrateur<input name="code" type="password" autocomplete="off" required minlength="12" maxlength="128"></label>
+        <button class="form-button" type="submit">Se connecter à l'administration</button>
+      </form>
+    </section>
+    <p class="auth-message" id="admin-message" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>
