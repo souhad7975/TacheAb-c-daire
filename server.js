@@ -4,7 +4,6 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
-const { DatabaseSync } = require("node:sqlite");
 
 const TEAMS = { 0: "vendeur", 1: "acheteur", 2: "mobile" };
 const ADMIN_ACCOUNTS = { bienvenu: "Bienvenu", souhad: "Souhad" };
@@ -382,6 +381,7 @@ async function createServer(options = {}) {
   } else {
     fs.mkdirSync(path.dirname(databaseFile), { recursive: true });
     fs.mkdirSync(uploadsDir, { recursive: true });
+    const { DatabaseSync } = require("node:sqlite");
     database = new DatabaseSync(databaseFile);
     database.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
     database.exec(fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8"));
