@@ -294,6 +294,10 @@ async function initialize() {
     const response = await fetch("/api/session", { cache: "no-store" });
     const result = await response.json();
     currentUser = result.user;
+    if (!currentUser) {
+      window.location.replace("/login.html");
+      return;
+    }
     if (currentUser) {
       authLink.hidden = true;
       userLabel.hidden = false;

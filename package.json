@@ -5,7 +5,12 @@
   "description": "Programme et suivi sécurisé du projet Boutique",
   "scripts": {
     "start": "node server.js",
+    "build": "node scripts/build-netlify.js",
     "test": "node --test"
+  },
+  "dependencies": {
+    "pg": "^8.13.1",
+    "serverless-http": "^3.2.0"
   },
   "engines": {
     "node": ">=22.13.0"

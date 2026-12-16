@@ -33,7 +33,7 @@ function sessionCookie(response) {
 
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "boutique-test-"));
-  server = createServer({ dataDir });
+  server = await createServer({ dataDir });
   assert.equal(server.adminAccessInfo.generated, true);
   adminCode = server.adminAccessInfo.code;
   assert.equal(typeof adminCode, "string");
@@ -366,7 +366,7 @@ test("separates logins, protects the program, and preserves admin-only task hist
   assert.equal(remainingRecords[0].status, "submitted");
 
   await new Promise(resolve => server.close(resolve));
-  server = createServer({ dataDir });
+  server = await createServer({ dataDir });
   assert.equal(server.adminAccessInfo.generated, false);
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}`;

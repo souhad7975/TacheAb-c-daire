@@ -45,9 +45,10 @@ const DEPENDENCIES = {
 const TEAM_NAMES = { vendeur: "Vendeur", acheteur: "Acheteur", mobile: "Mobile" };
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_PROOF_FILES = 5;
-const MAX_PROOF_FILE_BYTES = 5 * 1024 * 1024;
-const MAX_PROOF_TOTAL_BYTES = 15 * 1024 * 1024;
-const MAX_JSON_BYTES = 22 * 1024 * 1024;
+const IS_NETLIFY = process.env.NETLIFY === "true";
+const MAX_PROOF_FILE_BYTES = (IS_NETLIFY ? 3 : 5) * 1024 * 1024;
+const MAX_PROOF_TOTAL_BYTES = (IS_NETLIFY ? 4 : 15) * 1024 * 1024;
+const MAX_JSON_BYTES = (IS_NETLIFY ? 5.5 : 22) * 1024 * 1024;
 const PROOF_EXTENSIONS = {
   "image/png": ".png",
   "image/jpeg": ".jpg",
@@ -123,7 +124,11 @@ function parseCookies(header) {
 }
 
 function setSessionCookie(response, token, request) {
-  const secure = request.socket.encrypted || process.env.COOKIE_SECURE === "true" ? "; Secure" : "";
+  const secure = request.socket.encrypted
+    || process.env.COOKIE_SECURE === "true"
+    || process.env.NETLIFY === "true"
+    ? "; Secure"
+    : "";
   response.setHeader(
     "Set-Cookie",
     `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${secure}`
@@ -198,9 +203,116 @@ function getTask(taskId) {
   return TASKS.find(task => task.id === taskId);
 }
 
-function getApprovedTaskIds(database) {
+class PostgresDatabase {
+  constructor(connectionString) {
+    const { Pool } = require("pg");
+    this.pool = new Pool({
+      connectionString,
+      ssl: { rejectUnauthorized: false },
+      max: 1
+    });
+    this.client = null;
+  }
+
+  get isTransaction() {
+    return this.client !== null;
+  }
+
+  query(sql, parameters = []) {
+    return (this.client || this.pool).query(sql, parameters);
+  }
+
+  exec(sql) {
+    if (/^\s*BEGIN(?:\s+IMMEDIATE)?\s*;?\s*$/i.test(sql)) {
+      return this.pool.connect().then(async client => {
+        this.client = client;
+        try {
+          await client.query("BEGIN");
+        } catch (error) {
+          this.client = null;
+          client.release();
+          throw error;
+        }
+      });
+    }
+    if (/^\s*COMMIT\s*;?\s*$/i.test(sql) || /^\s*ROLLBACK\s*;?\s*$/i.test(sql)) {
+      const client = this.client;
+      if (!client) return Promise.resolve();
+      this.client = null;
+      return client.query(sql).finally(() => client.release());
+    }
+    return this.query(sql);
+  }
+
+  prepare(sql) {
+    let placeholder = 0;
+    const statement = sql
+      .replace(/(\b[\w.]+)\s+COLLATE\s+NOCASE/gi, "lower($1)")
+      .replace(/\?/g, () => `$${++placeholder}`);
+    return {
+      all: async (...parameters) => (await this.query(statement, parameters)).rows,
+      get: async (...parameters) => (await this.query(statement, parameters)).rows[0],
+      run: async (...parameters) => {
+        const insertsWithIds = /^\s*INSERT\s+INTO\s+(users|task_submissions)\b/i.test(statement);
+        const query = insertsWithIds && !/\bRETURNING\b/i.test(statement)
+          ? `${statement} RETURNING id`
+          : statement;
+        const result = await this.query(query, parameters);
+        return {
+          changes: result.rowCount,
+          lastInsertRowid: result.rows[0] ? Number(result.rows[0].id) : undefined
+        };
+      }
+    };
+  }
+
+  close() {
+    return this.pool.end();
+  }
+}
+
+function createProofStorage() {
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const bucket = "preuves";
+  if (!supabaseUrl || !serviceKey) {
+    throw new Error("SUPABASE_URL and SUPABASE_SECRET_KEY are required with DATABASE_URL.");
+  }
+  const baseUrl = `${supabaseUrl.replace(/\/+$/, "")}/storage/v1/object`;
+  const headers = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` };
+
+  return {
+    async upload(name, bytes, mime) {
+      const response = await fetch(`${baseUrl}/${encodeURIComponent(bucket)}/${encodeURIComponent(name)}`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": mime, "x-upsert": "false" },
+        body: bytes
+      });
+      if (!response.ok) throw new Error(`Supabase Storage upload failed (${response.status}).`);
+    },
+    async download(name) {
+      const response = await fetch(`${baseUrl}/${encodeURIComponent(bucket)}/${encodeURIComponent(name)}`, {
+        headers
+      });
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error(`Supabase Storage download failed (${response.status}).`);
+      return Buffer.from(await response.arrayBuffer());
+    },
+    async remove(names) {
+      if (!names.length) return;
+      const response = await fetch(`${baseUrl}/${encodeURIComponent(bucket)}`, {
+        method: "DELETE",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ prefixes: names })
+      });
+      if (!response.ok) throw new Error(`Supabase Storage cleanup failed (${response.status}).`);
+    }
+  };
+}
+
+async function getApprovedTaskIds(database) {
   const latest = new Map();
-  for (const row of database.prepare(
+  for (const row of await database.prepare(
     "SELECT task_id, status FROM task_submissions ORDER BY id DESC"
   ).all()) {
     if (!latest.has(row.task_id)) latest.set(row.task_id, row.status);
@@ -225,10 +337,10 @@ function missingDependencies(task, approved) {
   return [...new Set(missing)];
 }
 
-function getIdentity(request, database) {
+async function getIdentity(request, database) {
   const token = parseCookies(request.headers.cookie)[COOKIE_NAME];
   if (!token || token.length > 200) return null;
-  const row = database.prepare(`
+  const row = await database.prepare(`
     SELECT users.id, users.username, users.display_name, users.role, users.team
     FROM sessions
     JOIN users ON users.id = sessions.user_id
@@ -252,20 +364,28 @@ function requireAdmin(user) {
   return user;
 }
 
-function createServer(options = {}) {
+async function createServer(options = {}) {
   const dataDir = options.dataDir || process.env.BOUTIQUE_DATA_DIR || path.join(__dirname, "data");
   const databaseFile = options.databaseFile || path.join(dataDir, "boutique.sqlite");
   const uploadsDir = options.uploadsDir || path.join(dataDir, "preuves");
+  const databaseUrl = options.databaseUrl || process.env.DATABASE_URL;
+  const isPostgres = Boolean(databaseUrl);
+  const proofStorage = isPostgres ? createProofStorage() : null;
   const configuredAdminCode = options.adminAccessCode || process.env.ADMIN_ACCESS_CODE;
   if (configuredAdminCode && (typeof configuredAdminCode !== "string" || configuredAdminCode.length < 12)) {
     throw new Error("ADMIN_ACCESS_CODE must contain at least 12 characters.");
   }
-  fs.mkdirSync(path.dirname(databaseFile), { recursive: true });
-  fs.mkdirSync(uploadsDir, { recursive: true });
-
-  const database = new DatabaseSync(databaseFile);
-  database.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
-  database.exec(fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8"));
+  if (isPostgres) {
+    const schema = fs.readFileSync(path.join(__dirname, "schema.postgres.sql"), "utf8");
+    var database = new PostgresDatabase(databaseUrl);
+    await database.exec(schema);
+  } else {
+    fs.mkdirSync(path.dirname(databaseFile), { recursive: true });
+    fs.mkdirSync(uploadsDir, { recursive: true });
+    database = new DatabaseSync(databaseFile);
+    database.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
+    database.exec(fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8"));
+  }
   const saveSetting = database.prepare(`
     INSERT INTO app_settings (key, value) VALUES (?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value
@@ -273,13 +393,13 @@ function createServer(options = {}) {
   let adminAccessSalt;
   let adminAccessHash;
   let adminAccessInfo = { generated: false, code: null };
-  const savedSalt = database.prepare("SELECT value FROM app_settings WHERE key = ?").get("admin_access_salt");
-  const savedHash = database.prepare("SELECT value FROM app_settings WHERE key = ?").get("admin_access_hash");
+  const savedSalt = await database.prepare("SELECT value FROM app_settings WHERE key = ?").get("admin_access_salt");
+  const savedHash = await database.prepare("SELECT value FROM app_settings WHERE key = ?").get("admin_access_hash");
   if (configuredAdminCode) {
     adminAccessSalt = crypto.randomBytes(16).toString("hex");
     adminAccessHash = passwordHash(configuredAdminCode, adminAccessSalt);
-    saveSetting.run("admin_access_salt", adminAccessSalt);
-    saveSetting.run("admin_access_hash", adminAccessHash);
+    await saveSetting.run("admin_access_salt", adminAccessSalt);
+    await saveSetting.run("admin_access_hash", adminAccessHash);
   } else if (savedSalt && savedHash) {
     adminAccessSalt = savedSalt.value;
     adminAccessHash = savedHash.value;
@@ -287,15 +407,17 @@ function createServer(options = {}) {
     adminAccessInfo = { generated: true, code: crypto.randomBytes(18).toString("base64url") };
     adminAccessSalt = crypto.randomBytes(16).toString("hex");
     adminAccessHash = passwordHash(adminAccessInfo.code, adminAccessSalt);
-    saveSetting.run("admin_access_salt", adminAccessSalt);
-    saveSetting.run("admin_access_hash", adminAccessHash);
+    await saveSetting.run("admin_access_salt", adminAccessSalt);
+    await saveSetting.run("admin_access_hash", adminAccessHash);
   }
-  const taskColumns = database.prepare("PRAGMA table_info(tasks)").all().map(column => column.name);
-  if (!taskColumns.includes("assigned_to")) {
-    database.exec("ALTER TABLE tasks ADD COLUMN assigned_to TEXT NOT NULL DEFAULT ''");
-  }
-  if (!taskColumns.includes("assigned_username")) {
-    database.exec("ALTER TABLE tasks ADD COLUMN assigned_username TEXT NOT NULL DEFAULT ''");
+  if (!isPostgres) {
+    const taskColumns = database.prepare("PRAGMA table_info(tasks)").all().map(column => column.name);
+    if (!taskColumns.includes("assigned_to")) {
+      database.exec("ALTER TABLE tasks ADD COLUMN assigned_to TEXT NOT NULL DEFAULT ''");
+    }
+    if (!taskColumns.includes("assigned_username")) {
+      database.exec("ALTER TABLE tasks ADD COLUMN assigned_username TEXT NOT NULL DEFAULT ''");
+    }
   }
   const storeTask = database.prepare(`
     INSERT INTO tasks (id, title, description, assigned_to, assigned_username, team, phase, points, due_at)
@@ -311,7 +433,7 @@ function createServer(options = {}) {
       due_at = excluded.due_at
   `);
   for (const task of TASKS) {
-    storeTask.run(
+    await storeTask.run(
       task.id, task.title, task.description, task.assignedTo, task.assignedUsername,
       task.teamName, task.phase, task.points, task.dueAt
     );
@@ -321,7 +443,7 @@ function createServer(options = {}) {
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
 
-  function createAccount({ username, displayName, password, role, team }) {
+  async function createAccount({ username, displayName, password, role, team }) {
     const normalizedUsername = typeof username === "string" ? username.trim() : "";
     const normalizedName = typeof displayName === "string" ? displayName.trim() : "";
     if (!/^[A-Za-z0-9_.-]{3,30}$/.test(normalizedUsername)) {
@@ -344,26 +466,26 @@ function createServer(options = {}) {
     }
     const salt = crypto.randomBytes(16).toString("hex");
     try {
-      const result = insertUser.run(
+      const result = await insertUser.run(
         normalizedUsername, normalizedName, salt, passwordHash(password, salt),
         role, role === "user" ? team : null, new Date().toISOString()
       );
-      return publicUser(database.prepare(
+      return publicUser(await database.prepare(
         "SELECT id, username, display_name, role, team FROM users WHERE id = ?"
       ).get(Number(result.lastInsertRowid)));
     } catch (error) {
-      if (/UNIQUE constraint failed/i.test(error.message)) {
+      if (/UNIQUE constraint failed|users_username_lower_unique|duplicate key/i.test(error.message)) {
         throw new HttpError(409, "Ce nom d'utilisateur est déjà utilisé.");
       }
       throw error;
     }
   }
 
-  function establishSession(response, user, request) {
+  async function establishSession(response, user, request) {
     const token = crypto.randomBytes(32).toString("base64url");
     const now = new Date();
-    database.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now.toISOString());
-    database.prepare(`
+    await database.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(now.toISOString());
+    await database.prepare(`
       INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)
     `).run(hashToken(token), user.id, new Date(now.getTime() + SESSION_MS).toISOString(), now.toISOString());
     setSessionCookie(response, token, request);
@@ -374,9 +496,9 @@ function createServer(options = {}) {
     return passwordMatches(candidate, adminAccessSalt, adminAccessHash);
   }
 
-  function getSubmissionRecords(statuses) {
+  async function getSubmissionRecords(statuses) {
     const placeholders = statuses.map(() => "?").join(", ");
-    return database.prepare(`
+    const rows = await database.prepare(`
       SELECT
         submissions.id, submissions.task_id, tasks.title AS task_title,
         tasks.description AS task_description, tasks.points AS task_points,
@@ -392,27 +514,28 @@ function createServer(options = {}) {
       LEFT JOIN users AS reviewer ON reviewer.id = submissions.reviewed_by
       WHERE submissions.status IN (${placeholders})
       ORDER BY submissions.id DESC
-    `).all(...statuses).map(row => ({
+    `).all(...statuses);
+    return Promise.all(rows.map(async row => ({
       ...row,
       teamName: row.team ? TEAM_NAMES[row.team] : "Administration",
       proofUrl: `/api/submissions/${row.proof_id}/proof`,
-      proofs: database.prepare(`
+      proofs: (await database.prepare(`
         SELECT id, original_name AS name, mime_type AS mime
         FROM submission_files
         WHERE submission_id = ?
         ORDER BY id ASC
-      `).all(row.id).map(file => ({
+      `).all(row.id)).map(file => ({
         ...file,
         url: `/api/submissions/${row.id}/proofs/${file.id}`
       })),
-      events: database.prepare(`
+      events: await database.prepare(`
         SELECT events.action, events.note, events.created_at, actor.display_name AS actor_name
         FROM task_events AS events
         JOIN users AS actor ON actor.id = events.actor_id
         WHERE events.submission_id = ?
         ORDER BY events.id ASC
       `).all(row.id)
-    }));
+    })));
   }
 
   async function handleApi(request, response, url, user) {
@@ -432,34 +555,34 @@ function createServer(options = {}) {
       if (!displayName || !adminAccessCodeMatches(input.code)) {
         throw new HttpError(401, "Nom ou code administrateur incorrect.");
       }
-      database.exec("BEGIN IMMEDIATE");
+      await database.exec("BEGIN IMMEDIATE");
       try {
-        let row = database.prepare(`
+        let row = await database.prepare(`
           SELECT id, username, display_name, role, team
-          FROM users WHERE username = ?
+          FROM users WHERE lower(username) = lower(?)
         `).get(username);
         if (row && row.role !== "admin") {
           throw new HttpError(401, "Nom ou code administrateur incorrect.");
         }
         if (!row) {
-          createAccount({
+          await createAccount({
             username: displayName,
             displayName,
             password: crypto.randomBytes(32).toString("base64url"),
             role: "admin",
             team: null
           });
-          row = database.prepare(`
+          row = await database.prepare(`
             SELECT id, username, display_name, role, team
-            FROM users WHERE username = ?
+            FROM users WHERE lower(username) = lower(?)
           `).get(username);
         }
-        database.exec("COMMIT");
+        await database.exec("COMMIT");
         const loggedInUser = publicUser(row);
-        establishSession(response, loggedInUser, request);
+        await establishSession(response, loggedInUser, request);
         return sendJson(response, 200, { user: loggedInUser });
       } catch (error) {
-        if (database.isTransaction) database.exec("ROLLBACK");
+        if (database.isTransaction) await database.exec("ROLLBACK");
         throw error;
       }
     }
@@ -470,18 +593,18 @@ function createServer(options = {}) {
       if (ASSIGNED_USERNAMES.has(username)) {
         throw new HttpError(403, "Ce nom est réservé à une personne assignée. Demande à un administrateur de créer ce compte.");
       }
-      const newUser = createAccount({ ...input, role: "user" });
-      establishSession(response, newUser, request);
+      const newUser = await createAccount({ ...input, role: "user" });
+      await establishSession(response, newUser, request);
       return sendJson(response, 201, { user: newUser });
     }
 
     if (method === "GET" && pathname === "/api/admin/users") {
       requireAdmin(user);
-      const users = database.prepare(`
+      const users = await database.prepare(`
         SELECT id, username, display_name, team, created_at
         FROM users WHERE role = 'user' ORDER BY display_name COLLATE NOCASE
       `).all();
-      const expectedAssignees = database.prepare(`
+      const expectedAssignees = await database.prepare(`
         SELECT DISTINCT assigned_to AS name, assigned_username AS username
         FROM tasks
         WHERE lower(assigned_to) NOT IN ('bienvenu', 'souhad', 'responsable du projet')
@@ -493,7 +616,7 @@ function createServer(options = {}) {
     if (method === "POST" && pathname === "/api/admin/users") {
       requireAdmin(user);
       const input = requireJsonObject(await readJson(request));
-      const newUser = createAccount({ ...input, role: "user" });
+      const newUser = await createAccount({ ...input, role: "user" });
       return sendJson(response, 201, { user: newUser });
     }
 
@@ -502,29 +625,29 @@ function createServer(options = {}) {
       const username = typeof body.username === "string" ? body.username.trim() : "";
       const password = typeof body.password === "string" ? body.password : "";
       if (password.length > 128) throw new HttpError(400, "Mot de passe invalide.");
-      const row = database.prepare(`
+      const row = await database.prepare(`
         SELECT id, username, display_name, password_salt, password_hash, role, team
-        FROM users WHERE username = ?
+        FROM users WHERE lower(username) = lower(?)
       `).get(username);
       if (!row || row.role !== "user"
         || !passwordMatches(password, row.password_salt, row.password_hash)) {
         throw new HttpError(401, "Nom d'utilisateur ou mot de passe incorrect.");
       }
       const loggedInUser = publicUser(row);
-      establishSession(response, loggedInUser, request);
+      await establishSession(response, loggedInUser, request);
       return sendJson(response, 200, { user: loggedInUser });
     }
 
     if (method === "POST" && pathname === "/api/logout") {
       const token = parseCookies(request.headers.cookie)[COOKIE_NAME];
-      if (token) database.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
+      if (token) await database.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
       clearSessionCookie(response);
       return sendJson(response, 200, { ok: true });
     }
 
     if (method === "GET" && pathname === "/api/tasks") {
       const currentUser = requireIdentity(user);
-      const ownRows = database.prepare(`
+      const ownRows = await database.prepare(`
         SELECT id, task_id, submitted_at, status, reviewed_at, review_note
         FROM task_submissions WHERE user_id = ? ORDER BY id DESC
       `).all(currentUser.id);
@@ -534,7 +657,7 @@ function createServer(options = {}) {
       }
       const latestSubmissions = {};
       const pendingTaskIds = [];
-      const latestRows = database.prepare(`
+      const latestRows = await database.prepare(`
         SELECT task_id, status FROM task_submissions ORDER BY id DESC
       `).all();
       const allLatest = new Map();
@@ -545,7 +668,7 @@ function createServer(options = {}) {
         if (status === "submitted") pendingTaskIds.push(taskId);
       }
       if (currentUser.role === "admin") {
-        const rows = database.prepare(`
+        const rows = await database.prepare(`
           SELECT task_submissions.task_id, task_submissions.status,
             users.display_name AS submitted_by, task_submissions.submitted_at
           FROM task_submissions
@@ -557,7 +680,7 @@ function createServer(options = {}) {
         }
       }
       return sendJson(response, 200, {
-        approvedTasks: [...getApprovedTaskIds(database)],
+        approvedTasks: [...await getApprovedTaskIds(database)],
         mySubmissions: ownLatest,
         latestSubmissions,
         pendingTaskIds
@@ -566,12 +689,12 @@ function createServer(options = {}) {
 
     if (method === "GET" && pathname === "/api/review-queue") {
       requireAdmin(user);
-      return sendJson(response, 200, { records: getSubmissionRecords(["submitted"]) });
+      return sendJson(response, 200, { records: await getSubmissionRecords(["submitted"]) });
     }
 
     if (method === "GET" && pathname === "/api/history") {
       requireAdmin(user);
-      return sendJson(response, 200, { records: getSubmissionRecords(["approved", "rejected"]) });
+      return sendJson(response, 200, { records: await getSubmissionRecords(["approved", "rejected"]) });
     }
 
     if (method === "POST" && pathname === "/api/submissions") {
@@ -585,7 +708,7 @@ function createServer(options = {}) {
       if (currentUser.role !== "admin" && task.assignedUsername !== currentUser.username.toLowerCase()) {
         throw new HttpError(403, `Cette tâche est assignée à ${task.assignedTo}.`);
       }
-      const approved = getApprovedTaskIds(database);
+      const approved = await getApprovedTaskIds(database);
       const missing = missingDependencies(task, approved);
       if (missing.length) {
         throw new HttpError(409, `Cette tâche attend la validation de : ${missing.join(", ")}.`);
@@ -608,7 +731,8 @@ function createServer(options = {}) {
       });
       const totalBytes = proofs.reduce((total, proof) => total + proof.bytes.length, 0);
       if (totalBytes > MAX_PROOF_TOTAL_BYTES) {
-        throw new HttpError(413, "La taille totale des preuves ne peut pas dépasser 15 Mo.");
+        const maximum = Math.floor(MAX_PROOF_TOTAL_BYTES / 1024 / 1024);
+        throw new HttpError(413, `La taille totale des preuves ne peut pas dépasser ${maximum} Mo sur cet hébergement.`);
       }
       const storedProofs = proofs.map(proof => {
         const storedName = `${crypto.randomUUID()}${proof.extension}`;
@@ -618,17 +742,25 @@ function createServer(options = {}) {
       const createdFiles = [];
       try {
         for (const proof of storedProofs) {
-          fs.writeFileSync(proof.filePath, proof.bytes, { flag: "wx" });
-          createdFiles.push(proof.filePath);
+          if (isPostgres) {
+            await proofStorage.upload(proof.storedName, proof.bytes, proof.mime);
+            createdFiles.push(proof.storedName);
+          } else {
+            fs.writeFileSync(proof.filePath, proof.bytes, { flag: "wx" });
+            createdFiles.push(proof.filePath);
+          }
         }
-        database.exec("BEGIN IMMEDIATE");
-        const latest = database.prepare(
+        await database.exec("BEGIN IMMEDIATE");
+        if (isPostgres) {
+          await database.query("SELECT pg_advisory_xact_lock(hashtext($1))", [task.id]);
+        }
+        const latest = await database.prepare(
           "SELECT status FROM task_submissions WHERE task_id = ? ORDER BY id DESC LIMIT 1"
         ).get(task.id);
         if (latest && latest.status !== "rejected") {
           throw new HttpError(409, "Une preuve est déjà en cours de validation ou la tâche est terminée.");
         }
-        const result = database.prepare(`
+        const result = await database.prepare(`
           INSERT INTO task_submissions
             (task_id, user_id, submitted_at, proof_file, proof_name, proof_mime, status)
           VALUES (?, ?, ?, ?, ?, ?, 'submitted')
@@ -642,21 +774,28 @@ function createServer(options = {}) {
           VALUES (?, ?, ?, ?)
         `);
         for (const proof of storedProofs) {
-          insertProof.run(submissionId, proof.storedName, proof.originalName, proof.mime);
+          await insertProof.run(submissionId, proof.storedName, proof.originalName, proof.mime);
         }
-        database.prepare(`
+        await database.prepare(`
           INSERT INTO task_events (submission_id, actor_id, action, created_at)
           VALUES (?, ?, 'submitted', ?)
         `).run(submissionId, currentUser.id, submittedAt);
-        database.exec("COMMIT");
+        await database.exec("COMMIT");
         return sendJson(response, 201, {
           id: submissionId,
           status: "submitted",
           proofCount: storedProofs.length
         });
       } catch (error) {
-        if (database.isTransaction) database.exec("ROLLBACK");
-        for (const filePath of createdFiles) fs.rmSync(filePath, { force: true });
+        if (database.isTransaction) await database.exec("ROLLBACK");
+        if (isPostgres) {
+          await proofStorage.remove(createdFiles);
+        } else {
+          for (const filePath of createdFiles) fs.rmSync(filePath, { force: true });
+        }
+        if (error.code === "23505" && error.constraint === "task_submissions_one_pending_per_task") {
+          throw new HttpError(409, "Une preuve est déjà en cours de validation ou la tâche est terminée.");
+        }
         throw error;
       }
     }
@@ -664,7 +803,7 @@ function createServer(options = {}) {
     const proofMatch = pathname.match(/^\/api\/submissions\/(\d+)\/proof(?:s\/(\d+))?$/);
     if (method === "GET" && proofMatch) {
       const currentUser = requireIdentity(user);
-      const row = database.prepare(`
+      const row = await database.prepare(`
         SELECT submissions.user_id, files.stored_name, files.original_name, files.mime_type
         FROM task_submissions AS submissions
         JOIN submission_files AS files ON files.submission_id = submissions.id
@@ -679,17 +818,20 @@ function createServer(options = {}) {
         throw new HttpError(403, "Cette preuve ne t'appartient pas.");
       }
       const filePath = path.join(uploadsDir, path.basename(row.stored_name));
-      if (!fs.existsSync(filePath)) throw new HttpError(404, "Le fichier de preuve est introuvable.");
+      const proofBytes = isPostgres
+        ? await proofStorage.download(row.stored_name)
+        : fs.existsSync(filePath) ? await fs.promises.readFile(filePath) : null;
+      if (!proofBytes) throw new HttpError(404, "Le fichier de preuve est introuvable.");
       const encodedName = encodeURIComponent(row.original_name)
         .replace(/['()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
       response.writeHead(200, {
         "Content-Type": row.mime_type,
         "Content-Disposition": `${row.mime_type.startsWith("image/") ? "inline" : "attachment"}; filename="${path.basename(row.stored_name)}"; filename*=UTF-8''${encodedName}`,
-        "Content-Length": fs.statSync(filePath).size,
+        "Content-Length": proofBytes.length,
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff"
       });
-      return fs.createReadStream(filePath).pipe(response);
+      return response.end(proofBytes);
     }
 
     const reviewMatch = pathname.match(/^\/api\/submissions\/(\d+)\/review$/);
@@ -702,7 +844,7 @@ function createServer(options = {}) {
       const note = typeof input.note === "string" ? input.note.trim() : "";
       if (note.length > 500) throw new HttpError(400, "Le commentaire ne peut pas dépasser 500 caractères.");
       const submissionId = Number(reviewMatch[1]);
-      const submission = database.prepare(
+      const submission = await database.prepare(
         "SELECT id, task_id, status FROM task_submissions WHERE id = ?"
       ).get(submissionId);
       if (!submission) throw new HttpError(404, "Envoi introuvable.");
@@ -710,26 +852,27 @@ function createServer(options = {}) {
         throw new HttpError(409, "Cet envoi a déjà été traité.");
       }
       if (input.status === "approved") {
-        const missing = missingDependencies(getTask(submission.task_id), getApprovedTaskIds(database));
+        const missing = missingDependencies(getTask(submission.task_id), await getApprovedTaskIds(database));
         if (missing.length) {
           throw new HttpError(409, `Impossible de valider : il manque ${missing.join(", ")}.`);
         }
       }
       const reviewedAt = new Date().toISOString();
-      database.exec("BEGIN IMMEDIATE");
+      await database.exec("BEGIN IMMEDIATE");
       try {
-        database.prepare(`
+        const updated = await database.prepare(`
           UPDATE task_submissions
           SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ?
           WHERE id = ? AND status = 'submitted'
         `).run(input.status, reviewer.id, reviewedAt, note || null, submissionId);
-        database.prepare(`
+        if (!updated.changes) throw new HttpError(409, "Cet envoi a déjà été traité.");
+        await database.prepare(`
           INSERT INTO task_events (submission_id, actor_id, action, note, created_at)
           VALUES (?, ?, ?, ?, ?)
         `).run(submissionId, reviewer.id, input.status, note || null, reviewedAt);
-        database.exec("COMMIT");
+        await database.exec("COMMIT");
       } catch (error) {
-        if (database.isTransaction) database.exec("ROLLBACK");
+        if (database.isTransaction) await database.exec("ROLLBACK");
         throw error;
       }
       return sendJson(response, 200, { id: submissionId, status: input.status });
@@ -744,7 +887,7 @@ function createServer(options = {}) {
     response.setHeader("Content-Security-Policy", CONTENT_SECURITY_POLICY);
     try {
       const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
-      const user = getIdentity(request, database);
+      const user = await getIdentity(request, database);
       if (url.pathname === "/" || url.pathname === "/index.html") {
         if (!user) return sendRedirect(response, "/login.html");
       }
@@ -791,14 +934,21 @@ function createServer(options = {}) {
       });
     }
   });
-  server.on("close", () => database.close());
+  let closePromise;
+  server.closeDatabase = () => {
+    if (!closePromise) closePromise = Promise.resolve(database.close());
+    return closePromise;
+  };
+  server.on("close", () => {
+    server.closeDatabase().catch(error => console.error("Impossible de fermer la base de données.", error));
+  });
   server.adminAccessInfo = adminAccessInfo;
   return server;
 }
 
 function decodeProof(dataUrl) {
   if (typeof dataUrl !== "string" || dataUrl.length > Math.ceil(MAX_PROOF_FILE_BYTES * 4 / 3) + 100) {
-    throw new HttpError(413, "Chaque fichier ne peut pas dépasser 5 Mo.");
+    throw new HttpError(413, `Chaque fichier ne peut pas dépasser ${Math.floor(MAX_PROOF_FILE_BYTES / 1024 / 1024)} Mo sur cet hébergement.`);
   }
   const match = dataUrl.match(/^data:([^;,]+);base64,([A-Za-z0-9+/]+={0,2})$/);
   if (!match || !Object.hasOwn(PROOF_EXTENSIONS, match[1])) {
@@ -807,7 +957,7 @@ function decodeProof(dataUrl) {
   const mime = match[1];
   const bytes = Buffer.from(match[2], "base64");
   if (!bytes.length || bytes.length > MAX_PROOF_FILE_BYTES) {
-    throw new HttpError(413, "Chaque fichier ne peut pas dépasser 5 Mo.");
+    throw new HttpError(413, `Chaque fichier ne peut pas dépasser ${Math.floor(MAX_PROOF_FILE_BYTES / 1024 / 1024)} Mo sur cet hébergement.`);
   }
   const valid = mime === "image/png"
     ? bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
@@ -835,14 +985,18 @@ function decodeProof(dataUrl) {
 if (require.main === module) {
   const port = Number(process.env.PORT || 3000);
   const host = process.env.HOST || "127.0.0.1";
-  const server = createServer();
-  server.listen(port, host, () => {
-    const address = server.address();
-    console.log(`Projet Boutique disponible sur http://${host}:${address.port}`);
-    console.log(`Données et preuves enregistrées dans : ${process.env.BOUTIQUE_DATA_DIR || path.join(__dirname, "data")}`);
-    if (server.adminAccessInfo.generated) {
-      console.log(`Code commun de connexion administrateur (à conserver en privé) : ${server.adminAccessInfo.code}`);
-    }
+  createServer().then(server => {
+    server.listen(port, host, () => {
+      const address = server.address();
+      console.log(`Projet Boutique disponible sur http://${host}:${address.port}`);
+      console.log(`Données et preuves enregistrées dans : ${process.env.BOUTIQUE_DATA_DIR || path.join(__dirname, "data")}`);
+      if (server.adminAccessInfo.generated) {
+        console.log(`Code commun de connexion administrateur (à conserver en privé) : ${server.adminAccessInfo.code}`);
+      }
+    });
+  }).catch(error => {
+    console.error("Impossible de démarrer le serveur Boutique.", error);
+    process.exitCode = 1;
   });
 }
 

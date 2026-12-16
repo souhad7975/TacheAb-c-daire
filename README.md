@@ -1,39 +1,64 @@
 # Projet Boutique
 
-## Lancer le site
+## Développement local
 
-Utiliser Node.js 22.13 ou une version plus récente (SQLite est fourni avec Node).
+Utiliser Node.js 22.13 ou une version plus récente.
 
 ```powershell
+npm install
 npm start
 ```
 
-Ouvrir ensuite `http://127.0.0.1:3000`. Le programme renvoie les visiteurs non connectés vers la connexion utilisateur.
+Ouvrir ensuite `http://127.0.0.1:3000`. En local, l'application conserve ses données dans `data/boutique.sqlite` et ses preuves dans `data/preuves/`.
 
-Pour accéder au site depuis un téléphone connecté au même Wi-Fi privé, démarrer le serveur ainsi :
+Au premier démarrage local, le terminal affiche un code commun de connexion administrateur. Garde-le privé et transmets-le à Bienvenu et Souhad. Pour définir ou remplacer ce code, configure `ADMIN_ACCESS_CODE` (12 caractères minimum) avant de démarrer le serveur.
 
-```powershell
-$env:HOST = "0.0.0.0"
-npm start
-```
+## Déploiement sur Netlify
 
-Trouver l'adresse IPv4 de l'ordinateur avec `ipconfig`, puis ouvrir `http://ADRESSE-IP:3000` sur le téléphone. Cet accès est limité au réseau local, mais utilise HTTP : ne pas l'utiliser sur un Wi-Fi public. Pour un accès depuis Internet, déployer avec HTTPS.
+Netlify sert les pages statiques et exécute l'API dans une Netlify Function. Les Functions n'ont pas de disque persistant : le déploiement utilise donc PostgreSQL et le stockage privé de Supabase. Il faut créer un projet Supabase gratuit en plus du compte Netlify.
 
-Au premier démarrage, le terminal affiche un code commun de connexion administrateur. Conserve-le et transmets-le en privé à Bienvenu et Souhad. Sur `/admin-login.html`, chacun choisit son nom puis saisit ce même code. Aucun autre nom ne peut accéder à l'administration. Le code est stocké sous forme hachée dans la base et reste valable après un redémarrage. Si tu le perds, définis `ADMIN_ACCESS_CODE` (12 caractères minimum) avant de relancer le serveur pour le remplacer.
+### 1. Préparer Supabase
 
-Les autres personnes se connectent sur `/login.html`. L'inscription utilisateur est ouverte mais ne peut créer que des comptes utilisateur. Les identifiants Kwami, Abdou, Wassi et `irene` sont réservés; un administrateur les crée depuis `/admin-users.html` et remet les mots de passe provisoires en privé. Les utilisateurs ne peuvent envoyer que les tâches qui leur sont assignées. Les autres personnes peuvent s'inscrire comme utilisateurs, mais ne peuvent pas soumettre les tâches d'autrui.
+Dans les réglages du projet Supabase, récupère :
 
-## Données et rôles
+- l'URL du projet (`SUPABASE_URL`);
+- la clé secrète Supabase (`SUPABASE_SECRET_KEY`, préfixée par `sb_secret_`) — elle ne doit jamais être ajoutée au code ni aux fichiers du site. La clé legacy `service_role` reste aussi compatible.
+- une chaîne de connexion PostgreSQL (`DATABASE_URL`). Le pooler Supabase en mode transaction est recommandé pour les Functions.
 
-- `data/boutique.sqlite` contient les tâches, leurs responsables, les utilisateurs, les sessions, les envois de preuves et leur historique.
-- `data/preuves/` contient les preuves envoyées (PNG, JPEG, WebP, PDF, DOCX ou TXT). Chaque envoi accepte jusqu'à 5 fichiers, 5 Mo par fichier et 15 Mo au total.
-- `schema.sql` décrit les tables SQLite. Les événements d'envoi, d'approbation et de refus sont conservés.
-- Le programme exige une session. La connexion admin est séparée; seuls les comptes de Bienvenu et Souhad peuvent accéder à l'historique, à la gestion des comptes et aux preuves de tous les membres.
-- Un utilisateur ne peut envoyer que les preuves des tâches qui lui sont assignées; le serveur vérifie aussi l'équipe et les dépendances avant l'envoi et la validation.
-- Les tâches commencent le 21 décembre 2026. Les échéances des phases vont du 28 décembre au 1er février 2027; la tâche finale est prévue le 8 février.
-- Les preuves en attente sont visibles dans la section Suivi pour Bienvenu et Souhad. Après approbation ou refus, elles quittent cette file et sont enregistrées dans Historique.
+La Function crée les tables nécessaires et le bucket privé `preuves` au premier appel. Les fichiers restent privés et sont servis après vérification de la session et des droits d'accès.
 
-La session est enregistrée dans un cookie HttpOnly et expire après sept jours. Par défaut, le serveur écoute seulement sur cette machine (`127.0.0.1`); pour plusieurs machines, déployer le serveur sur un hébergement commun et utiliser HTTPS. Si HTTPS se termine sur un proxy, démarrer Node avec `COOKIE_SECURE=true`.
+### 2. Connecter le dépôt à Netlify
+
+Dans Netlify, crée un site depuis le dépôt GitHub et configure ces variables d'environnement dans **Site configuration → Environment variables** :
+
+| Variable | Valeur |
+| --- | --- |
+| `DATABASE_URL` | Chaîne de connexion PostgreSQL Supabase |
+| `SUPABASE_URL` | URL du projet Supabase |
+| `SUPABASE_SECRET_KEY` | Clé secrète Supabase `sb_secret_...` (ou `SUPABASE_SERVICE_ROLE_KEY` si tu utilises la clé legacy) |
+| `ADMIN_ACCESS_CODE` | Code fort d'au moins 12 caractères, partagé en privé avec les administrateurs |
+
+Ne publie jamais la clé `service_role`, le mot de passe PostgreSQL ou le code administrateur dans Git, le navigateur ou un message public.
+
+Les paramètres de build sont déjà définis dans `netlify.toml` : commande `npm run build`, dossier publié `dist`, Functions dans `netlify/functions`, Node.js 22. Le script de build copie uniquement les pages et ressources publiques; il n'inclut ni la base SQLite locale ni le dossier de preuves.
+
+Après le premier déploiement, ouvre le site Netlify et connecte-toi comme administrateur avec Bienvenu ou Souhad et le `ADMIN_ACCESS_CODE` configuré. Crée ensuite les comptes utilisateurs dans **Gestion des comptes**.
+
+### Limite d'envoi de preuves sur Netlify
+
+Les preuves sont transférées à l'API sous forme encodée, ce qui impose une limite de taille aux requêtes synchrones Netlify. Sur Netlify, la limite est de **3 Mo par fichier et 4 Mo au total par envoi**; en local, elle reste de 5 Mo par fichier et 15 Mo au total. Formats acceptés : PNG, JPEG, WebP, PDF, DOCX et TXT.
+
+### Données déjà présentes en local
+
+Le contenu existant de `data/boutique.sqlite` et `data/preuves/` n'est pas copié automatiquement dans Supabase. Le site Netlify démarre avec une base Supabase neuve. Conserve une sauvegarde locale avant le déploiement si tu dois garder ces données.
+
+## Rôles et données
+
+- L'inscription publique ne crée que des comptes utilisateur. Les identifiants assignés Kwami, Abdou, Wassi et `irene` sont réservés; un administrateur crée ces comptes et transmet leurs mots de passe provisoires en privé.
+- Les utilisateurs ne peuvent envoyer que les tâches qui leur sont assignées. Le serveur vérifie aussi l'équipe et les dépendances avant l'envoi et la validation.
+- Seuls Bienvenu et Souhad peuvent consulter l'historique, gérer les comptes et examiner les preuves de tous les membres.
+- Les preuves en attente sont visibles dans **Suivi**. Après approbation ou refus, elles sont conservées dans **Historique**.
+- La session est stockée dans un cookie HttpOnly et expire après sept jours. Le cookie est sécurisé sur Netlify.
 
 ## Tests
 

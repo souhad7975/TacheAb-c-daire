@@ -1,1 +1,4 @@
 data/
+dist/
+.netlify/
+node_modules/
