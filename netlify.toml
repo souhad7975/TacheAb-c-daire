@@ -8,6 +8,7 @@
 
 [functions]
   node_bundler = "esbuild"
+  included_files = ["schema.postgres.sql"]
 
 [[redirects]]
   from = "/api/*"

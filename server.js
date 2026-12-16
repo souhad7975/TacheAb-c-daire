@@ -202,6 +202,17 @@ function getTask(taskId) {
   return TASKS.find(task => task.id === taskId);
 }
 
+function readSchemaFile(filename) {
+  const candidates = [
+    path.join(__dirname, filename),
+    path.resolve(process.cwd(), filename),
+    path.resolve(__dirname, "..", "..", filename)
+  ];
+  const schemaPath = candidates.find(candidate => fs.existsSync(candidate));
+  if (!schemaPath) throw new Error(`Required database schema file not found: ${filename}`);
+  return fs.readFileSync(schemaPath, "utf8");
+}
+
 class PostgresDatabase {
   constructor(connectionString) {
     const { Pool } = require("pg");
@@ -375,7 +386,7 @@ async function createServer(options = {}) {
     throw new Error("ADMIN_ACCESS_CODE must contain at least 12 characters.");
   }
   if (isPostgres) {
-    const schema = fs.readFileSync(path.join(__dirname, "schema.postgres.sql"), "utf8");
+    const schema = readSchemaFile("schema.postgres.sql");
     var database = new PostgresDatabase(databaseUrl);
     await database.exec(schema);
   } else {
@@ -384,7 +395,7 @@ async function createServer(options = {}) {
     const { DatabaseSync } = require("node:sqlite");
     database = new DatabaseSync(databaseFile);
     database.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
-    database.exec(fs.readFileSync(path.join(__dirname, "schema.sql"), "utf8"));
+    database.exec(readSchemaFile("schema.sql"));
   }
   const saveSetting = database.prepare(`
     INSERT INTO app_settings (key, value) VALUES (?, ?)
