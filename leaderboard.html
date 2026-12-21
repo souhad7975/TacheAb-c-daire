@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Classement des points — Projet Boutique</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="leaderboard.js" defer></script>
+</head>
+<body>
+  <header class="top"><div class="in">
+    <b>Administration</b>
+    <a href="/">Programme</a>
+    <a href="/history.html">Historique</a>
+    <a href="/admin-users.html">Comptes</a>
+    <span id="admin-label" class="user-label"></span>
+    <button type="button" class="logout-button" id="logout-button">Déconnexion</button>
+  </div></header>
+  <main class="history-main">
+    <div class="history-top">
+      <div>
+        <h1>Classement des points</h1>
+        <p class="lead">Les points sont attribués après validation. Une tâche validée à temps rapporte tous ses points; une tâche validée en retard en rapporte la moitié.</p>
+      </div>
+      <button type="button" class="form-button" id="refresh-leaderboard">Actualiser</button>
+    </div>
+    <p class="history-meta">Une tâche non validée après son échéance applique une pénalité de la moitié de ses points jusqu'à sa validation. Les tâches en attente ne rapportent pas encore de points.</p>
+    <p class="auth-message" id="leaderboard-message" role="status" aria-live="polite"></p>
+    <div class="table-scroll">
+      <table class="dates leaderboard-table">
+        <thead>
+          <tr>
+            <th>Rang</th>
+            <th>Membre</th>
+            <th>Score net</th>
+            <th>Validé à temps</th>
+            <th>Validé en retard</th>
+            <th>En attente</th>
+            <th>Non livré</th>
+            <th>Pénalité</th>
+          </tr>
+        </thead>
+        <tbody id="leaderboard-list"></tbody>
+      </table>
+    </div>
+  </main>
+</body>
+</html>

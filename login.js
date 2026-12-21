@@ -24,8 +24,10 @@ async function submitForm(endpoint, form) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(formValues(form))
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "La demande a échoué.");
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(result.error || `Le serveur a répondu avec une erreur (${response.status}). Réessaie plus tard ou préviens un administrateur.`);
+    }
     const teamSection = {
       vendeur: "vendeur",
       acheteur: "acheteur",

@@ -11,12 +11,14 @@ const publicFiles = [
   "admin-login.html",
   "admin-users.html",
   "history.html",
+  "leaderboard.html",
   "styles.css",
   "script.js",
   "login.js",
   "admin-login.js",
   "admin-users.js",
-  "history.js"
+  "history.js",
+  "leaderboard.js"
 ];
 
 fs.rmSync(output, { recursive: true, force: true });

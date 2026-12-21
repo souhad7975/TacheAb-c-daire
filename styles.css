@@ -52,6 +52,10 @@ ol.steps li{margin:4px 0}
 .dates{width:100%;border-collapse:collapse;font-size:15px}
 .dates td,.dates th{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left}
 .dates th{color:var(--muted);font-weight:600;font-size:13px}
+.table-scroll{width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.leaderboard-table{min-width:860px}
+.leaderboard-table th[scope=row]{color:var(--acc)}
+.leaderboard-table td,.leaderboard-table th{white-space:nowrap}
 .card{display:flex;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:10px 0}
 .num{flex:0 0 32px;height:32px;border-radius:50%;background:var(--acc2);color:var(--acc);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}
 .body{min-width:0}

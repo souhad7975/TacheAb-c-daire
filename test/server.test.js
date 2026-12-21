@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { after, before, test } = require("node:test");
 const { createServer } = require("../server");
+const { DatabaseSync } = require("node:sqlite");
 
 let server;
 let dataDir;
@@ -45,6 +46,41 @@ before(async () => {
 after(async () => {
   if (server) await new Promise(resolve => server.close(resolve));
   if (dataDir) fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+test("adds account creator fields to an existing SQLite database", async () => {
+  const legacyDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "boutique-legacy-test-"));
+  const legacyDatabase = new DatabaseSync(path.join(legacyDataDir, "boutique.sqlite"));
+  legacyDatabase.exec(`
+    CREATE TABLE users (
+      id INTEGER PRIMARY KEY,
+      username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      display_name TEXT NOT NULL,
+      password_salt TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+      team TEXT,
+      created_at TEXT NOT NULL
+    );
+    INSERT INTO users
+      (username, display_name, password_salt, password_hash, role, team, created_at)
+    VALUES ('legacy-user', 'Utilisateur existant', 'salt', 'hash', 'user', 'vendeur', '2026-01-01');
+  `);
+  legacyDatabase.close();
+
+  try {
+    const migratedServer = await createServer({ dataDir: legacyDataDir });
+    await migratedServer.closeDatabase();
+    const migratedDatabase = new DatabaseSync(path.join(legacyDataDir, "boutique.sqlite"), { readOnly: true });
+    const user = migratedDatabase.prepare(
+      "SELECT created_by, creation_method FROM users WHERE username = 'legacy-user'"
+    ).get();
+    migratedDatabase.close();
+    assert.equal(user.created_by, null);
+    assert.equal(user.creation_method, "registration");
+  } finally {
+    fs.rmSync(legacyDataDir, { recursive: true, force: true });
+  }
 });
 
 test("separates logins, protects the program, and preserves admin-only task history", async () => {
@@ -130,6 +166,10 @@ test("separates logins, protects the program, and preserves admin-only task hist
     headers: { Cookie: adminCookie }
   });
   assert.equal(adminAccountsPage.status, 200);
+  const adminLeaderboardPage = await fetch(`${baseUrl}/leaderboard.html`, {
+    headers: { Cookie: adminCookie }
+  });
+  assert.equal(adminLeaderboardPage.status, 200);
 
   const reservedSignup = await postJson("/api/register", {
     username: "Kwami",
@@ -179,7 +219,16 @@ test("separates logins, protects the program, and preserves admin-only task hist
     headers: { Cookie: adminCookie }
   });
   const userListResult = await usersList.json();
-  assert.equal(userListResult.users.length, 5);
+  assert.equal(userListResult.users.length, 7);
+  assert.equal(userListResult.users.filter(account => account.role === "admin").length, 2);
+  assert.equal(
+    userListResult.users.find(account => account.username === "candidate").creation_method,
+    "registration"
+  );
+  assert.equal(
+    userListResult.users.find(account => account.username === "Kwami").created_by_name,
+    "Bienvenu"
+  );
   assert.deepEqual(
     userListResult.expectedAssignees.map(person => person.name).sort(),
     ["Abdou", "Irène", "Kwami", "Wassi"]
@@ -194,6 +243,12 @@ test("separates logins, protects the program, and preserves admin-only task hist
   }, adminCookie);
   assert.equal(adminCreatedUser.status, 201);
   assert.equal((await adminCreatedUser.json()).user.role, "user");
+  const updatedUsers = await fetch(`${baseUrl}/api/admin/users`, {
+    headers: { Cookie: adminCookie }
+  });
+  const managedAccount = (await updatedUsers.json()).users.find(account => account.username === "managed-user");
+  assert.equal(managedAccount.created_by_name, "Bienvenu");
+  assert.equal(managedAccount.creation_method, "admin");
 
   const historyResponse = await fetch(`${baseUrl}/api/history`, {
     headers: { Cookie: userCookie }
@@ -230,6 +285,16 @@ test("separates logins, protects the program, and preserves admin-only task hist
     headers: { Cookie: userCookie }
   });
   assert.equal(userAdminAccounts.status, 403);
+  const userLeaderboard = await fetch(`${baseUrl}/api/admin/leaderboard`, {
+    headers: { Cookie: userCookie }
+  });
+  assert.equal(userLeaderboard.status, 403);
+  const userLeaderboardPage = await fetch(`${baseUrl}/leaderboard.html`, {
+    headers: { Cookie: userCookie },
+    redirect: "manual"
+  });
+  assert.equal(userLeaderboardPage.status, 303);
+  assert.equal(userLeaderboardPage.headers.get("location"), "/index.html?access=denied");
 
   const wrongTeamSubmission = await postJson("/api/submissions", {
     taskId: "A1",
@@ -364,6 +429,21 @@ test("separates logins, protects the program, and preserves admin-only task hist
   assert.equal(remainingRecords.length, 1);
   assert.equal(remainingRecords[0].task_id, "V2");
   assert.equal(remainingRecords[0].status, "submitted");
+  const leaderboardResponse = await fetch(`${baseUrl}/api/admin/leaderboard`, {
+    headers: { Cookie: adminCookie }
+  });
+  assert.equal(leaderboardResponse.status, 200);
+  const standings = (await leaderboardResponse.json()).records;
+  const kwamiStanding = standings.find(record => record.username.toLowerCase() === "kwami");
+  assert.equal(kwamiStanding.onTimePoints, 20);
+  assert.equal(kwamiStanding.latePoints, 0);
+  assert.equal(
+    kwamiStanding.scorePoints,
+    kwamiStanding.onTimePoints + kwamiStanding.latePoints - kwamiStanding.overduePenaltyPoints
+  );
+  const abdouStanding = standings.find(record => record.username.toLowerCase() === "abdou");
+  assert.equal(abdouStanding.pendingPoints, 30);
+  assert.equal(abdouStanding.undeliveredPoints, 30);
 
   await new Promise(resolve => server.close(resolve));
   server = await createServer({ dataDir });

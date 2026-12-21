@@ -55,6 +55,8 @@ Le contenu existant de `data/boutique.sqlite` et `data/preuves/` n'est pas copi�
 ## Rôles et données
 
 - L'inscription publique ne crée que des comptes utilisateur. Les identifiants assignés Kwami, Abdou, Wassi et `irene` sont réservés; un administrateur crée ces comptes et transmet leurs mots de passe provisoires en privé.
+- La page **Comptes** est réservée aux administrateurs : elle répertorie les administrateurs et les utilisateurs, indique si le compte vient d'une inscription ou a été créé par un administrateur, et précise quel administrateur l'a créé. Aucun mot de passe n'y est affiché.
+- Le **Classement des points** est réservé aux administrateurs. Les tâches validées à temps rapportent tous leurs points, celles validées en retard la moitié; une tâche encore non validée après son échéance applique la pénalité de moitié prévue au programme. Les tâches en attente ne rapportent des points qu'après validation.
 - Les utilisateurs ne peuvent envoyer que les tâches qui leur sont assignées. Le serveur vérifie aussi l'équipe et les dépendances avant l'envoi et la validation.
 - Seuls Bienvenu et Souhad peuvent consulter l'historique, gérer les comptes et examiner les preuves de tous les membres.
 - Les preuves en attente sont visibles dans **Suivi**. Après approbation ou refus, elles sont conservées dans **Historique**.

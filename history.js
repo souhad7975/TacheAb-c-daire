@@ -84,7 +84,10 @@ document.getElementById("logout-button").addEventListener("click", logout);
 document.getElementById("refresh-history").addEventListener("click", loadHistory);
 
 fetch("/api/session", { cache: "no-store" })
-  .then(response => response.json())
+  .then(async response => {
+    if (!response.ok) throw new Error("Impossible de vérifier la session. Réessaie dans un instant.");
+    return response.json();
+  })
   .then(({ user }) => {
     if (!user || user.role !== "admin") {
       window.location.replace("/login.html");

@@ -65,12 +65,14 @@ const STATIC_FILES = {
   "/admin-login.html": ["admin-login.html", "text/html; charset=utf-8"],
   "/history.html": ["history.html", "text/html; charset=utf-8"],
   "/admin-users.html": ["admin-users.html", "text/html; charset=utf-8"],
+  "/leaderboard.html": ["leaderboard.html", "text/html; charset=utf-8"],
   "/styles.css": ["styles.css", "text/css; charset=utf-8"],
   "/script.js": ["script.js", "text/javascript; charset=utf-8"],
   "/login.js": ["login.js", "text/javascript; charset=utf-8"],
   "/admin-login.js": ["admin-login.js", "text/javascript; charset=utf-8"],
   "/history.js": ["history.js", "text/javascript; charset=utf-8"],
-  "/admin-users.js": ["admin-users.js", "text/javascript; charset=utf-8"]
+  "/admin-users.js": ["admin-users.js", "text/javascript; charset=utf-8"],
+  "/leaderboard.js": ["leaderboard.js", "text/javascript; charset=utf-8"]
 };
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
@@ -422,6 +424,13 @@ async function createServer(options = {}) {
     await saveSetting.run("admin_access_hash", adminAccessHash);
   }
   if (!isPostgres) {
+    const userColumns = database.prepare("PRAGMA table_info(users)").all().map(column => column.name);
+    if (!userColumns.includes("created_by")) {
+      database.exec("ALTER TABLE users ADD COLUMN created_by INTEGER REFERENCES users(id) ON DELETE SET NULL");
+    }
+    if (!userColumns.includes("creation_method")) {
+      database.exec("ALTER TABLE users ADD COLUMN creation_method TEXT NOT NULL DEFAULT 'registration'");
+    }
     const taskColumns = database.prepare("PRAGMA table_info(tasks)").all().map(column => column.name);
     if (!taskColumns.includes("assigned_to")) {
       database.exec("ALTER TABLE tasks ADD COLUMN assigned_to TEXT NOT NULL DEFAULT ''");
@@ -450,11 +459,14 @@ async function createServer(options = {}) {
     );
   }
   const insertUser = database.prepare(`
-    INSERT INTO users (username, display_name, password_salt, password_hash, role, team, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO users
+      (username, display_name, password_salt, password_hash, role, team, created_by, creation_method, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  async function createAccount({ username, displayName, password, role, team }) {
+  async function createAccount({
+    username, displayName, password, role, team, createdBy = null, creationMethod = "registration"
+  }) {
     const normalizedUsername = typeof username === "string" ? username.trim() : "";
     const normalizedName = typeof displayName === "string" ? displayName.trim() : "";
     if (!/^[A-Za-z0-9_.-]{3,30}$/.test(normalizedUsername)) {
@@ -479,7 +491,7 @@ async function createServer(options = {}) {
     try {
       const result = await insertUser.run(
         normalizedUsername, normalizedName, salt, passwordHash(password, salt),
-        role, role === "user" ? team : null, new Date().toISOString()
+        role, role === "user" ? team : null, createdBy, creationMethod, new Date().toISOString()
       );
       return publicUser(await database.prepare(
         "SELECT id, username, display_name, role, team FROM users WHERE id = ?"
@@ -581,7 +593,8 @@ async function createServer(options = {}) {
             displayName,
             password: crypto.randomBytes(32).toString("base64url"),
             role: "admin",
-            team: null
+            team: null,
+            creationMethod: "system"
           });
           row = await database.prepare(`
             SELECT id, username, display_name, role, team
@@ -604,7 +617,7 @@ async function createServer(options = {}) {
       if (ASSIGNED_USERNAMES.has(username)) {
         throw new HttpError(403, "Ce nom est réservé à une personne assignée. Demande à un administrateur de créer ce compte.");
       }
-      const newUser = await createAccount({ ...input, role: "user" });
+      const newUser = await createAccount({ ...input, role: "user", creationMethod: "registration" });
       await establishSession(response, newUser, request);
       return sendJson(response, 201, { user: newUser });
     }
@@ -612,8 +625,11 @@ async function createServer(options = {}) {
     if (method === "GET" && pathname === "/api/admin/users") {
       requireAdmin(user);
       const users = await database.prepare(`
-        SELECT id, username, display_name, team, created_at
-        FROM users WHERE role = 'user' ORDER BY display_name COLLATE NOCASE
+        SELECT users.id, users.username, users.display_name, users.team, users.role,
+          users.created_at, users.creation_method, creator.display_name AS created_by_name
+        FROM users
+        LEFT JOIN users AS creator ON creator.id = users.created_by
+        ORDER BY CASE users.role WHEN 'admin' THEN 0 ELSE 1 END, users.display_name COLLATE NOCASE
       `).all();
       const expectedAssignees = await database.prepare(`
         SELECT DISTINCT assigned_to AS name, assigned_username AS username
@@ -625,10 +641,99 @@ async function createServer(options = {}) {
     }
 
     if (method === "POST" && pathname === "/api/admin/users") {
-      requireAdmin(user);
+      const administrator = requireAdmin(user);
       const input = requireJsonObject(await readJson(request));
-      const newUser = await createAccount({ ...input, role: "user" });
+      const newUser = await createAccount({
+        ...input,
+        role: "user",
+        createdBy: administrator.id,
+        creationMethod: "admin"
+      });
       return sendJson(response, 201, { user: newUser });
+    }
+
+    if (method === "GET" && pathname === "/api/admin/leaderboard") {
+      requireAdmin(user);
+      const accounts = await database.prepare(`
+        SELECT id, username, display_name, role, team
+        FROM users
+      `).all();
+      const submissions = await database.prepare(`
+        SELECT task_id, status, submitted_at
+        FROM task_submissions
+        ORDER BY id DESC
+      `).all();
+      const latestSubmissions = new Map();
+      for (const submission of submissions) {
+        if (!latestSubmissions.has(submission.task_id)) {
+          latestSubmissions.set(submission.task_id, submission);
+        }
+      }
+      const usersByName = new Map(accounts.map(account => [account.username.toLowerCase(), account]));
+      const standings = new Map();
+      for (const task of TASKS) {
+        if (task.assignedUsername === "responsable-du-projet") continue;
+        const key = task.assignedUsername.toLowerCase();
+        let standing = standings.get(key);
+        if (!standing) {
+          const account = usersByName.get(key);
+          standing = {
+            username: account ? account.username : task.assignedUsername,
+            displayName: account ? account.display_name : task.assignedTo,
+            role: account ? account.role : null,
+            team: account ? account.team : task.teamName,
+            accountExists: Boolean(account),
+            possiblePoints: 0,
+            onTimePoints: 0,
+            latePoints: 0,
+            pendingPoints: 0,
+            undeliveredPoints: 0,
+            overduePenaltyPoints: 0,
+            approvedTasks: 0,
+            onTimeTasks: 0,
+            lateTasks: 0,
+            pendingTasks: 0,
+            undeliveredTasks: 0
+          };
+          standings.set(key, standing);
+        }
+        standing.possiblePoints += task.points;
+        const latest = latestSubmissions.get(task.id);
+        if (latest && latest.status === "approved") {
+          standing.approvedTasks += 1;
+          if (latest.submitted_at.slice(0, 10) <= task.dueAt) {
+            standing.onTimePoints += task.points;
+            standing.onTimeTasks += 1;
+          } else {
+            const awarded = Math.floor(task.points / 2);
+            standing.latePoints += awarded;
+            standing.lateTasks += 1;
+          }
+        } else {
+          if (latest && latest.status === "submitted") {
+            standing.pendingPoints += task.points;
+            standing.pendingTasks += 1;
+          } else {
+            standing.undeliveredPoints += task.points;
+            standing.undeliveredTasks += 1;
+          }
+          if (new Date().toISOString().slice(0, 10) > task.dueAt) {
+            standing.overduePenaltyPoints += Math.floor(task.points / 2);
+          }
+        }
+      }
+      const records = [...standings.values()]
+        .map(standing => ({
+          ...standing,
+          scorePoints: standing.onTimePoints + standing.latePoints - standing.overduePenaltyPoints
+        }))
+        .sort((left, right) =>
+          right.scorePoints - left.scorePoints
+          || right.onTimePoints - left.onTimePoints
+          || left.displayName.localeCompare(right.displayName, "fr")
+        )
+        .map((standing, index) => ({ rank: index + 1, ...standing }));
+      return sendJson(response, 200, { records });
     }
 
     if (method === "POST" && pathname === "/api/login") {
@@ -911,6 +1016,10 @@ async function createServer(options = {}) {
         if (user.role !== "admin") return sendRedirect(response, "/index.html?access=denied");
       }
       if (url.pathname === "/admin-users.html") {
+        if (!user) return sendRedirect(response, "/admin-login.html");
+        if (user.role !== "admin") return sendRedirect(response, "/index.html?access=denied");
+      }
+      if (url.pathname === "/leaderboard.html") {
         if (!user) return sendRedirect(response, "/admin-login.html");
         if (user.role !== "admin") return sendRedirect(response, "/index.html?access=denied");
       }

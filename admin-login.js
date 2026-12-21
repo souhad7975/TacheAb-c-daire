@@ -17,8 +17,10 @@ async function submitForm(endpoint, form) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(formValues(form))
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "La demande a échoué.");
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(result.error || `Le serveur a répondu avec une erreur (${response.status}). Réessaie plus tard ou préviens un administrateur.`);
+    }
     window.location.assign("/history.html");
   } catch (error) {
     message.textContent = error.message || "Connexion impossible.";
@@ -30,7 +32,9 @@ async function submitForm(endpoint, form) {
 async function initializeAdminLogin() {
   try {
     const sessionResponse = await fetch("/api/session", { cache: "no-store" });
-    if (!sessionResponse.ok) throw new Error("Impossible de vérifier l'état du serveur.");
+    if (!sessionResponse.ok) {
+      throw new Error(`Impossible de vérifier le serveur (HTTP ${sessionResponse.status}). Réessaie dans un instant.`);
+    }
     const { user } = await sessionResponse.json();
     if (user) {
       window.location.replace(user.role === "admin" ? "/history.html" : "/");
