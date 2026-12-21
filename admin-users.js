@@ -122,7 +122,7 @@ function renderAccount(account, assignedUsernames) {
   const source = account.creation_method === "admin"
     ? ` · créé par ${account.created_by_name || "un administrateur"}`
     : account.creation_method === "system" ? " · compte administrateur initial" : " · inscription";
-  const status = account.is_active ? " · Actif" : " · Supprimé (désactivé)";
+  const status = account.is_active ? " · Actif" : " · Désactivé";
   details.textContent = `${account.display_name} (@${account.username}) · ${role}${team}${source} · créé le ${new Date(account.created_at).toLocaleDateString("fr-FR")}${status}`;
   item.append(details);
   if (account.role !== "user") return item;
@@ -135,7 +135,7 @@ function renderAccount(account, assignedUsernames) {
       item.replaceChildren(details);
       renderEditor(account, item, assigned);
     }));
-    actions.append(makeButton("Supprimer", async () => {
+    actions.append(makeButton("Désactiver", async () => {
       if (!window.confirm(`Désactiver le compte de ${account.display_name} ? Son historique et ses preuves seront conservés.`)) return;
       try {
         const response = await fetch(`/api/admin/users/${account.id}`, { method: "DELETE" });
@@ -164,6 +164,21 @@ function renderAccount(account, assignedUsernames) {
       }
     }));
   }
+  actions.append(makeButton("Supprimer définitivement", async () => {
+    if (!window.confirm(`Supprimer définitivement le compte de ${account.display_name} ? Ses tâches, validations et preuves resteront dans l'historique, sans être associées au compte. Cette action est irréversible.`)) return;
+    try {
+      const response = await fetch(`/api/admin/users/${account.id}/permanent`, { method: "DELETE" });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result.error || `Impossible de supprimer définitivement le compte (HTTP ${response.status}).`);
+      }
+      if (await loadUsers()) {
+        message.textContent = `Le compte de ${account.display_name} est supprimé définitivement. L'historique et les preuves sont conservés sans association au compte.`;
+      }
+    } catch (error) {
+      message.textContent = error.message || "Impossible de supprimer définitivement le compte.";
+    }
+  }, "form-button account-delete"));
   item.append(actions);
   return item;
 }

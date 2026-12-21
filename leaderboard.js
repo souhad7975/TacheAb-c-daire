@@ -4,10 +4,11 @@ const list = document.getElementById("leaderboard-list");
 const message = document.getElementById("leaderboard-message");
 const formatPoints = value => `${value} pt${value === 1 ? "" : "s"}`;
 const teamNames = { vendeur: "Vendeur", acheteur: "Acheteur", mobile: "Mobile et suivi" };
+let isAdmin = false;
 
 async function logout() {
   await fetch("/api/logout", { method: "POST" });
-  window.location.assign("/admin-login.html");
+  window.location.assign(isAdmin ? "/admin-login.html" : "/login.html");
 }
 
 async function loadLeaderboard() {
@@ -15,10 +16,11 @@ async function loadLeaderboard() {
   try {
     const response = await fetch("/api/admin/leaderboard", { cache: "no-store" });
     const result = await response.json().catch(() => ({}));
-    if (response.status === 401 || response.status === 403) {
-      window.location.assign("/admin-login.html");
+    if (response.status === 401) {
+      window.location.assign("/login.html");
       return;
     }
+    if (response.status === 403) throw new Error("Cette page est réservée aux utilisateurs connectés.");
     if (!response.ok) throw new Error(result.error || `Impossible de charger le classement (HTTP ${response.status}).`);
     const records = result.records || [];
     list.replaceChildren(...records.map(record => {
@@ -59,11 +61,16 @@ fetch("/api/session", { cache: "no-store" })
     return response.json();
   })
   .then(({ user }) => {
-    if (!user || user.role !== "admin") {
-      window.location.replace("/admin-login.html");
+    if (!user) {
+      window.location.replace("/login.html");
       return;
     }
-    document.getElementById("admin-label").textContent = `Connecté : ${user.displayName}`;
+    document.getElementById("user-label").textContent = `Connecté : ${user.displayName}`;
+    isAdmin = user.role === "admin";
+    document.getElementById("history-link").hidden = user.role !== "admin";
+    document.getElementById("admin-users-link").hidden = user.role !== "admin";
+    document.getElementById("page-title").textContent =
+      user.role === "admin" ? "Administration" : "Classement";
     return loadLeaderboard();
   })
   .catch(error => {

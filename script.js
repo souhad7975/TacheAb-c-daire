@@ -311,7 +311,7 @@ async function initialize() {
         : `Session active · équipe ${TEAM_NAMES[currentUser.team]}. Les cartes indiquent les tâches qui te sont attribuées et disponibles.`;
       historyLink.hidden = currentUser.role !== "admin";
       adminUsersLink.hidden = currentUser.role !== "admin";
-      leaderboardLink.hidden = currentUser.role !== "admin";
+      leaderboardLink.hidden = false;
       accountIntro.textContent = currentUser.role === "admin"
         ? "Tu es connecté en tant qu'administrateur. Consulte Suivi pour traiter les preuves, puis Historique pour les décisions enregistrées."
         : `Tu es connecté à l'équipe ${TEAM_NAMES[currentUser.team]}. Envoie les preuves depuis les tâches débloquées.`;

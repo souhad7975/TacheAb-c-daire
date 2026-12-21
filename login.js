@@ -64,6 +64,12 @@ document.getElementById("register-form").addEventListener("submit", event => {
   event.preventDefault();
   if (event.currentTarget.reportValidity()) submitForm("/api/register", event.currentTarget);
 });
+document.getElementById("register-username").addEventListener("change", event => {
+  const option = event.currentTarget.selectedOptions[0];
+  document.getElementById("register-display-name").value = option.dataset.name || "";
+  document.getElementById("register-team").value = option.dataset.team || "";
+  document.getElementById("register-team-label").value = option.dataset.teamName || "";
+});
 document.getElementById("show-register").addEventListener("click", () => showPanel("register"));
 document.getElementById("show-login").addEventListener("click", () => showPanel("login"));
 

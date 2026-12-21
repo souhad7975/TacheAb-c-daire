@@ -46,13 +46,13 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE TABLE IF NOT EXISTS task_submissions (
   id SERIAL PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   submitted_at TEXT NOT NULL,
   proof_file TEXT NOT NULL,
   proof_name TEXT NOT NULL,
   proof_mime TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('submitted', 'approved', 'rejected')),
-  reviewed_by INTEGER REFERENCES users(id) ON DELETE RESTRICT,
+  reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   reviewed_at TEXT,
   review_note TEXT
 );
@@ -69,9 +69,78 @@ CREATE TABLE IF NOT EXISTS submission_files (
 CREATE TABLE IF NOT EXISTS task_events (
   id SERIAL PRIMARY KEY,
   submission_id INTEGER NOT NULL REFERENCES task_submissions(id) ON DELETE RESTRICT,
-  actor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   action TEXT NOT NULL CHECK (action IN ('submitted', 'approved', 'rejected')),
   note TEXT,
+  created_at TEXT NOT NULL
+);
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_attribute
+    WHERE attrelid = 'task_submissions'::regclass AND attname = 'user_id' AND attnotnull
+  ) THEN
+    ALTER TABLE task_submissions ALTER COLUMN user_id DROP NOT NULL;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'task_submissions'::regclass
+      AND conname = 'task_submissions_user_id_fkey' AND confdeltype <> 'n'
+  ) THEN
+    ALTER TABLE task_submissions DROP CONSTRAINT task_submissions_user_id_fkey;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'task_submissions'::regclass
+      AND conname = 'task_submissions_user_id_fkey' AND confdeltype = 'n'
+  ) THEN
+    ALTER TABLE task_submissions ADD CONSTRAINT task_submissions_user_id_fkey
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'task_submissions'::regclass
+      AND conname = 'task_submissions_reviewed_by_fkey' AND confdeltype <> 'n'
+  ) THEN
+    ALTER TABLE task_submissions DROP CONSTRAINT task_submissions_reviewed_by_fkey;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'task_submissions'::regclass
+      AND conname = 'task_submissions_reviewed_by_fkey' AND confdeltype = 'n'
+  ) THEN
+    ALTER TABLE task_submissions ADD CONSTRAINT task_submissions_reviewed_by_fkey
+      FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_attribute
+    WHERE attrelid = 'task_events'::regclass AND attname = 'actor_id' AND attnotnull
+  ) THEN
+    ALTER TABLE task_events ALTER COLUMN actor_id DROP NOT NULL;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'task_events'::regclass
+      AND conname = 'task_events_actor_id_fkey' AND confdeltype <> 'n'
+  ) THEN
+    ALTER TABLE task_events DROP CONSTRAINT task_events_actor_id_fkey;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'task_events'::regclass
+      AND conname = 'task_events_actor_id_fkey' AND confdeltype = 'n'
+  ) THEN
+    ALTER TABLE task_events ADD CONSTRAINT task_events_actor_id_fkey
+      FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE SET NULL;
+  END IF;
+END;
+$$;
+
+CREATE TABLE IF NOT EXISTS assigned_account_claims (
+  username TEXT PRIMARY KEY,
   created_at TEXT NOT NULL
 );
 

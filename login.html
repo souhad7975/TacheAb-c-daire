@@ -26,17 +26,25 @@
 
     <section class="auth-card" id="register-panel" hidden>
       <h1>Créer un compte utilisateur</h1>
-      <p class="lead">L'inscription est ouverte pour les comptes utilisateur. Les noms Kwami, Abdou, Wassi et Irène sont réservés : demande à un administrateur de créer ces comptes. Chaque personne ne peut envoyer que les tâches qui lui sont assignées. L'inscription ne peut pas créer un administrateur.</p>
+      <p class="lead">Seules les personnes ci-dessous peuvent s'inscrire, une seule fois chacune. Un compte existant ou supprimé définitivement ne peut pas être recréé. Les autres noms sont refusés.</p>
+      <ul class="history-meta">
+        <li>Équipe Vendeur : Kwami, Abdou</li>
+        <li>Équipe Acheteur : Wassi, Irène</li>
+        <li>Équipe Mobile et suivi : aucun compte utilisateur disponible</li>
+      </ul>
       <form class="auth-form" id="register-form">
-        <label>Nom affiché<input name="displayName" autocomplete="name" required minlength="2" maxlength="50"></label>
-        <label>Nom d'utilisateur<input name="username" autocomplete="username" required minlength="3" maxlength="30"></label>
-        <label>Équipe
-          <select name="team" required>
-            <option value="vendeur">Vendeur</option>
-            <option value="acheteur">Acheteur</option>
-            <option value="mobile">Mobile et suivi</option>
+        <label>Personne assignée
+          <select name="username" id="register-username" autocomplete="username" required>
+            <option value="">Choisir un nom autorisé</option>
+            <option value="kwami" data-name="Kwami" data-team="vendeur" data-team-name="Vendeur">Kwami — Vendeur</option>
+            <option value="abdou" data-name="Abdou" data-team="vendeur" data-team-name="Vendeur">Abdou — Vendeur</option>
+            <option value="wassi" data-name="Wassi" data-team="acheteur" data-team-name="Acheteur">Wassi — Acheteur</option>
+            <option value="irene" data-name="Irène" data-team="acheteur" data-team-name="Acheteur">Irène — Acheteur</option>
           </select>
         </label>
+        <label>Nom affiché<input name="displayName" id="register-display-name" readonly></label>
+        <label>Équipe<input id="register-team-label" readonly></label>
+        <input name="team" id="register-team" type="hidden">
         <label>Mot de passe (12 caractères minimum)<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128"></label>
         <button class="form-button" type="submit">Créer mon compte</button>
       </form>

@@ -80,7 +80,86 @@ test("adds account creator fields to an existing SQLite database", async () => {
     assert.equal(user.creation_method, "registration");
     assert.equal(user.is_active, 1);
   } finally {
-    fs.rmSync(legacyDataDir, { recursive: true, force: true });
+    fs.rmSync(legacyDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test("migrates SQLite history references so a user can be permanently deleted", async () => {
+  const legacyDataDir = path.join(dataDir, "history-migration");
+  const uploadsDir = path.join(dataDir, "history-migration-uploads");
+  fs.mkdirSync(legacyDataDir, { recursive: true });
+  const legacyDatabase = new DatabaseSync(path.join(legacyDataDir, "boutique.sqlite"));
+  legacyDatabase.exec(`
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE users (
+      id INTEGER PRIMARY KEY,
+      username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      display_name TEXT NOT NULL,
+      password_salt TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+      team TEXT,
+      created_at TEXT NOT NULL
+    );
+    INSERT INTO users VALUES (1, 'kwami', 'Kwami', 'salt', 'hash', 'user', 'vendeur', '2026-01-01');
+    CREATE TABLE tasks (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL,
+      assigned_to TEXT NOT NULL, assigned_username TEXT NOT NULL, team TEXT,
+      phase INTEGER NOT NULL, points INTEGER NOT NULL, due_at TEXT NOT NULL
+    );
+    INSERT INTO tasks VALUES ('V1', 'Tâche test', '', 'Kwami', 'kwami', 'vendeur', 0, 20, '2027-01-01');
+    CREATE TABLE task_submissions (
+      id INTEGER PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      submitted_at TEXT NOT NULL, proof_file TEXT NOT NULL, proof_name TEXT NOT NULL,
+      proof_mime TEXT NOT NULL, status TEXT NOT NULL,
+      reviewed_by INTEGER REFERENCES users(id) ON DELETE RESTRICT, reviewed_at TEXT, review_note TEXT
+    );
+    INSERT INTO task_submissions VALUES (1, 'V1', 1, '2026-01-01', 'proof.png', 'proof.png', 'image/png', 'approved', NULL, NULL, NULL);
+    CREATE TABLE submission_files (
+      id INTEGER PRIMARY KEY, submission_id INTEGER NOT NULL REFERENCES task_submissions(id) ON DELETE CASCADE,
+      stored_name TEXT NOT NULL, original_name TEXT NOT NULL, mime_type TEXT NOT NULL,
+      UNIQUE (submission_id, stored_name)
+    );
+    INSERT INTO submission_files VALUES (1, 1, 'proof.png', 'proof.png', 'image/png');
+    CREATE TABLE task_events (
+      id INTEGER PRIMARY KEY, submission_id INTEGER NOT NULL REFERENCES task_submissions(id) ON DELETE RESTRICT,
+      actor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+      action TEXT NOT NULL, note TEXT, created_at TEXT NOT NULL
+    );
+    INSERT INTO task_events VALUES (1, 1, 1, 'submitted', NULL, '2026-01-01');
+  `);
+  legacyDatabase.close();
+
+  let migratedServer;
+  let migratedDatabase;
+  try {
+    migratedServer = await createServer({ dataDir: legacyDataDir, uploadsDir });
+    await migratedServer.closeDatabase();
+    migratedDatabase = new DatabaseSync(path.join(legacyDataDir, "boutique.sqlite"), { readOnly: true });
+    const userReference = migratedDatabase.prepare("PRAGMA table_info(task_submissions)").all()
+      .find(column => column.name === "user_id");
+    const actorReference = migratedDatabase.prepare("PRAGMA table_info(task_events)").all()
+      .find(column => column.name === "actor_id");
+    assert.equal(userReference.notnull, 0);
+    assert.equal(actorReference.notnull, 0);
+    assert.equal(
+      migratedDatabase.prepare("PRAGMA foreign_key_list(task_submissions)").all()
+        .find(reference => reference.from === "user_id").on_delete,
+      "SET NULL"
+    );
+    assert.equal(
+      migratedDatabase.prepare("PRAGMA foreign_key_list(task_events)").all()
+        .find(reference => reference.from === "actor_id").on_delete,
+      "SET NULL"
+    );
+    assert.equal(migratedDatabase.prepare("SELECT COUNT(*) AS count FROM task_submissions").get().count, 1);
+    assert.equal(migratedDatabase.prepare("SELECT COUNT(*) AS count FROM task_events").get().count, 1);
+    assert.equal(migratedDatabase.prepare("SELECT COUNT(*) AS count FROM submission_files").get().count, 1);
+    assert.equal(migratedDatabase.prepare("SELECT COUNT(*) AS count FROM assigned_account_claims WHERE username = 'kwami'").get().count, 1);
+  } finally {
+    if (migratedDatabase) migratedDatabase.close();
+    if (migratedServer) await migratedServer.closeDatabase();
   }
 });
 
@@ -94,6 +173,11 @@ test("separates logins, protects the program, and preserves admin-only task hist
 
   const anonymousTasks = await fetch(`${baseUrl}/api/tasks`);
   assert.equal(anonymousTasks.status, 401);
+  const anonymousLeaderboard = await fetch(`${baseUrl}/api/admin/leaderboard`);
+  assert.equal(anonymousLeaderboard.status, 401);
+  const anonymousLeaderboardPage = await fetch(`${baseUrl}/leaderboard.html`, { redirect: "manual" });
+  assert.equal(anonymousLeaderboardPage.status, 303);
+  assert.equal(anonymousLeaderboardPage.headers.get("location"), "/login.html");
 
   const adminLoginPage = await fetch(`${baseUrl}/admin-login.html`);
   assert.equal(adminLoginPage.status, 200);
@@ -172,32 +256,46 @@ test("separates logins, protects the program, and preserves admin-only task hist
   });
   assert.equal(adminLeaderboardPage.status, 200);
 
-  const reservedSignup = await postJson("/api/register", {
-    username: "Kwami",
-    displayName: "Kwami",
-    password: "KwamiUserPass123!",
-    team: "vendeur"
-  });
-  assert.equal(reservedSignup.status, 403);
-
-  const userResponse = await postJson("/api/register", {
+  const unauthorizedSignup = await postJson("/api/register", {
     username: "candidate",
     displayName: "Autre utilisateur",
     password: "StrongUserPass123!",
+    team: "vendeur"
+  });
+  assert.equal(unauthorizedSignup.status, 403);
+
+  const wrongTeamSignup = await postJson("/api/register", {
+    username: "kwami",
+    displayName: "Kwami",
+    password: "KwamiUserPass123!",
+    team: "acheteur"
+  });
+  assert.equal(wrongTeamSignup.status, 400);
+
+  const userResponse = await postJson("/api/register", {
+    username: "kwami",
+    displayName: "Kwami",
+    password: "KwamiUserPass123!",
     team: "vendeur",
     role: "admin"
   });
   assert.equal(userResponse.status, 201);
   const userCookie = sessionCookie(userResponse);
   assert.equal((await userResponse.json()).user.role, "user");
+  const repeatedSignup = await postJson("/api/register", {
+    username: "kwami",
+    displayName: "Kwami",
+    password: "KwamiUserPass123!",
+    team: "vendeur"
+  });
+  assert.equal(repeatedSignup.status, 409);
 
   const assignedAccounts = [
-    { username: "Kwami", displayName: "Kwami", password: "KwamiUserPass123!", team: "vendeur" },
     { username: "Abdou", displayName: "Abdou", password: "AbdouUserPass123!", team: "vendeur" },
     { username: "Wassi", displayName: "Wassi", password: "WassiUserPass123!", team: "acheteur" },
     { username: "irene", displayName: "Irène", password: "IreneUserPass123!", team: "acheteur" }
   ];
-  const userCookies = {};
+  const userCookies = { kwami: userCookie };
   for (const account of assignedAccounts) {
     const created = await postJson("/api/admin/users", account, adminCookie);
     assert.equal(created.status, 201);
@@ -220,14 +318,14 @@ test("separates logins, protects the program, and preserves admin-only task hist
     headers: { Cookie: adminCookie }
   });
   const userListResult = await usersList.json();
-  assert.equal(userListResult.users.length, 7);
+  assert.equal(userListResult.users.length, 6);
   assert.equal(userListResult.users.filter(account => account.role === "admin").length, 2);
   assert.equal(
-    userListResult.users.find(account => account.username === "candidate").creation_method,
+    userListResult.users.find(account => account.username.toLowerCase() === "kwami").creation_method,
     "registration"
   );
   assert.equal(
-    userListResult.users.find(account => account.username === "Kwami").created_by_name,
+    userListResult.users.find(account => account.username === "Abdou").created_by_name,
     "Bienvenu"
   );
   assert.deepEqual(
@@ -269,8 +367,13 @@ test("separates logins, protects the program, and preserves admin-only task hist
     headers: { Cookie: userCookie }
   });
   assert.equal(forbiddenDelete.status, 403);
+  const forbiddenPermanentDelete = await fetch(`${baseUrl}/api/admin/users/${managedAccount.id}/permanent`, {
+    method: "DELETE",
+    headers: { Cookie: userCookie }
+  });
+  assert.equal(forbiddenPermanentDelete.status, 403);
 
-  const assignedKwami = userListResult.users.find(account => account.username === "Kwami");
+  const assignedKwami = userListResult.users.find(account => account.username.toLowerCase() === "kwami");
   const assignedAccountEdit = await fetch(`${baseUrl}/api/admin/users/${assignedKwami.id}`, {
     method: "PATCH",
     headers: {
@@ -361,13 +464,13 @@ test("separates logins, protects the program, and preserves admin-only task hist
   const userLeaderboard = await fetch(`${baseUrl}/api/admin/leaderboard`, {
     headers: { Cookie: userCookie }
   });
-  assert.equal(userLeaderboard.status, 403);
+  assert.equal(userLeaderboard.status, 200);
+  assert.equal((await userLeaderboard.json()).records.length, 4);
   const userLeaderboardPage = await fetch(`${baseUrl}/leaderboard.html`, {
     headers: { Cookie: userCookie },
     redirect: "manual"
   });
-  assert.equal(userLeaderboardPage.status, 303);
-  assert.equal(userLeaderboardPage.headers.get("location"), "/index.html?access=denied");
+  assert.equal(userLeaderboardPage.status, 200);
 
   const wrongTeamSubmission = await postJson("/api/submissions", {
     taskId: "A1",
@@ -520,6 +623,47 @@ test("separates logins, protects the program, and preserves admin-only task hist
   const abdouStanding = standings.find(record => record.username.toLowerCase() === "abdou");
   assert.equal(abdouStanding.pendingPoints, 30);
   assert.equal(abdouStanding.undeliveredPoints, 30);
+
+  const permanentDelete = await fetch(`${baseUrl}/api/admin/users/${assignedKwami.id}/permanent`, {
+    method: "DELETE",
+    headers: { Cookie: adminCookie }
+  });
+  assert.equal(permanentDelete.status, 200);
+  const accountsAfterDelete = await fetch(`${baseUrl}/api/admin/users`, {
+    headers: { Cookie: adminCookie }
+  });
+  assert.equal(
+    (await accountsAfterDelete.json()).users.some(account => account.username.toLowerCase() === "kwami"),
+    false
+  );
+  const deletedSession = await fetch(`${baseUrl}/api/session`, {
+    headers: { Cookie: userCookie }
+  });
+  assert.equal((await deletedSession.json()).user, null);
+  const deletedLogin = await postJson("/api/login", {
+    username: "kwami",
+    password: "KwamiUserPass123!"
+  });
+  assert.equal(deletedLogin.status, 401);
+  const signupAfterDelete = await postJson("/api/register", {
+    username: "kwami",
+    displayName: "Kwami",
+    password: "KwamiUserPass123!",
+    team: "vendeur"
+  });
+  assert.equal(signupAfterDelete.status, 409);
+  const historyAfterDelete = await fetch(`${baseUrl}/api/history`, {
+    headers: { Cookie: adminCookie }
+  });
+  const preservedRecords = (await historyAfterDelete.json()).records;
+  const preservedKwamiRecord = preservedRecords.find(record => record.task_id === "V1");
+  assert.equal(preservedKwamiRecord.display_name, "Kwami");
+  assert.equal(preservedKwamiRecord.username, "kwami");
+  assert.equal(preservedKwamiRecord.events[0].actor_name, "Compte supprimé");
+  const preservedProof = await fetch(`${baseUrl}${preservedKwamiRecord.proofs[0].url}`, {
+    headers: { Cookie: adminCookie }
+  });
+  assert.equal(preservedProof.status, 200);
 
   await new Promise(resolve => server.close(resolve));
   server = await createServer({ dataDir });

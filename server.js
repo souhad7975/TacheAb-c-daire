@@ -33,10 +33,18 @@ const TASKS = [
   id, team, phase, assignedTo, assignedUsername, title, points, dueAt, description,
   teamName: team < 0 ? null : TEAMS[team]
 }));
-const ASSIGNED_USERNAMES = new Set(
-  TASKS.map(task => task.assignedUsername)
-    .filter(username => !Object.hasOwn(ADMIN_ACCOUNTS, username) && username !== "responsable du projet")
-);
+const ASSIGNED_PEOPLE = new Map();
+for (const task of TASKS) {
+  const username = task.assignedUsername.toLowerCase();
+  if (task.team >= 0 && !Object.hasOwn(ADMIN_ACCOUNTS, username)) {
+    ASSIGNED_PEOPLE.set(username, {
+      username,
+      displayName: task.assignedTo,
+      team: TEAMS[task.team]
+    });
+  }
+}
+const ASSIGNED_USERNAMES = new Set(ASSIGNED_PEOPLE.keys());
 const DEPENDENCIES = {
   A2: ["V2"], M2: ["V2"], A3: ["V3"], M3: ["V2", "V3"],
   A4: ["V4"], M4: ["V3", "V4"], M5: ["V4"], M6: ["V4"], V5: ["A5"]
@@ -283,6 +291,92 @@ class PostgresDatabase {
   }
 }
 
+function migrateSQLiteSubmissionAccountReferences(database) {
+  const needsMigration = [
+    ["task_submissions", "user_id"],
+    ["task_submissions", "reviewed_by"],
+    ["task_events", "actor_id"]
+  ].some(([table, column]) => {
+    const columnInfo = database.prepare(`PRAGMA table_info(${table})`).all()
+      .find(info => info.name === column);
+    const foreignKey = database.prepare(`PRAGMA foreign_key_list(${table})`).all()
+      .find(info => info.from === column);
+    return columnInfo?.notnull || foreignKey?.on_delete !== "SET NULL";
+  });
+  if (!needsMigration) return;
+
+  database.exec("PRAGMA foreign_keys = OFF");
+  try {
+    database.exec("BEGIN IMMEDIATE");
+    database.exec(`
+      ALTER TABLE task_events RENAME TO task_events_before_account_delete;
+      ALTER TABLE submission_files RENAME TO submission_files_before_account_delete;
+      ALTER TABLE task_submissions RENAME TO task_submissions_before_account_delete;
+
+      CREATE TABLE task_submissions (
+        id INTEGER PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        submitted_at TEXT NOT NULL,
+        proof_file TEXT NOT NULL,
+        proof_name TEXT NOT NULL,
+        proof_mime TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('submitted', 'approved', 'rejected')),
+        reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        reviewed_at TEXT,
+        review_note TEXT
+      );
+      INSERT INTO task_submissions
+        (id, task_id, user_id, submitted_at, proof_file, proof_name, proof_mime, status, reviewed_by, reviewed_at, review_note)
+      SELECT id, task_id, user_id, submitted_at, proof_file, proof_name, proof_mime, status, reviewed_by, reviewed_at, review_note
+      FROM task_submissions_before_account_delete;
+
+      CREATE TABLE submission_files (
+        id INTEGER PRIMARY KEY,
+        submission_id INTEGER NOT NULL REFERENCES task_submissions(id) ON DELETE CASCADE,
+        stored_name TEXT NOT NULL,
+        original_name TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        UNIQUE (submission_id, stored_name)
+      );
+      INSERT INTO submission_files (id, submission_id, stored_name, original_name, mime_type)
+      SELECT id, submission_id, stored_name, original_name, mime_type
+      FROM submission_files_before_account_delete;
+
+      CREATE TABLE task_events (
+        id INTEGER PRIMARY KEY,
+        submission_id INTEGER NOT NULL REFERENCES task_submissions(id) ON DELETE RESTRICT,
+        actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        action TEXT NOT NULL CHECK (action IN ('submitted', 'approved', 'rejected')),
+        note TEXT,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO task_events (id, submission_id, actor_id, action, note, created_at)
+      SELECT id, submission_id, actor_id, action, note, created_at
+      FROM task_events_before_account_delete;
+
+      DROP TABLE task_events_before_account_delete;
+      DROP TABLE submission_files_before_account_delete;
+      DROP TABLE task_submissions_before_account_delete;
+
+      CREATE INDEX idx_submissions_task_id ON task_submissions(task_id, id DESC);
+      CREATE INDEX idx_submissions_user_id ON task_submissions(user_id, id DESC);
+      CREATE UNIQUE INDEX task_submissions_one_pending_per_task
+        ON task_submissions(task_id) WHERE status = 'submitted';
+      CREATE INDEX idx_submission_files_submission_id ON submission_files(submission_id, id);
+      CREATE INDEX idx_events_submission_id ON task_events(submission_id, id);
+    `);
+    database.exec("COMMIT");
+  } catch (error) {
+    if (database.isTransaction) database.exec("ROLLBACK");
+    throw error;
+  } finally {
+    database.exec("PRAGMA foreign_keys = ON");
+  }
+  const violations = database.prepare("PRAGMA foreign_key_check").all();
+  if (violations.length) throw new Error("SQLite account-reference migration left foreign-key violations.");
+}
+
 function createProofStorage() {
   const supabaseUrl = process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -441,6 +535,18 @@ async function createServer(options = {}) {
     if (!taskColumns.includes("assigned_username")) {
       database.exec("ALTER TABLE tasks ADD COLUMN assigned_username TEXT NOT NULL DEFAULT ''");
     }
+    migrateSQLiteSubmissionAccountReferences(database);
+  }
+  const claimAssignedAccount = database.prepare(`
+    INSERT INTO assigned_account_claims (username, created_at)
+    VALUES (?, ?)
+    ON CONFLICT(username) DO NOTHING
+  `);
+  for (const username of ASSIGNED_USERNAMES) {
+    const account = await database.prepare(
+      "SELECT created_at FROM users WHERE lower(username) = ?"
+    ).get(username);
+    if (account) await claimAssignedAccount.run(username, account.created_at);
   }
   const storeTask = database.prepare(`
     INSERT INTO tasks (id, title, description, assigned_to, assigned_username, team, phase, points, due_at)
@@ -491,15 +597,23 @@ async function createServer(options = {}) {
       throw new HttpError(403, "Seuls Bienvenu et Souhad peuvent avoir un compte administrateur.");
     }
     const salt = crypto.randomBytes(16).toString("hex");
+    const ownsTransaction = !database.isTransaction;
     try {
+      if (ownsTransaction) await database.exec("BEGIN IMMEDIATE");
       const result = await insertUser.run(
         normalizedUsername, normalizedName, salt, passwordHash(password, salt),
         role, role === "user" ? team : null, createdBy, creationMethod, new Date().toISOString()
       );
-      return publicUser(await database.prepare(
+      if (role === "user" && ASSIGNED_USERNAMES.has(normalizedUsername.toLowerCase())) {
+        await claimAssignedAccount.run(normalizedUsername.toLowerCase(), new Date().toISOString());
+      }
+      const createdUser = publicUser(await database.prepare(
         "SELECT id, username, display_name, role, team FROM users WHERE id = ?"
       ).get(Number(result.lastInsertRowid)));
+      if (ownsTransaction) await database.exec("COMMIT");
+      return createdUser;
     } catch (error) {
+      if (ownsTransaction && database.isTransaction) await database.exec("ROLLBACK");
       if (/UNIQUE constraint failed|users_username_lower_unique|duplicate key/i.test(error.message)) {
         throw new HttpError(409, "Ce nom d'utilisateur est déjà utilisé.");
       }
@@ -531,12 +645,15 @@ async function createServer(options = {}) {
         tasks.due_at AS task_due_at, tasks.assigned_to AS task_assignee,
         submissions.submitted_at, submissions.proof_name,
         submissions.status, submissions.reviewed_at, submissions.review_note,
-        submissions.proof_mime, users.username, users.display_name, users.team,
+        submissions.proof_mime,
+        COALESCE(users.username, tasks.assigned_username) AS username,
+        COALESCE(users.display_name, tasks.assigned_to) AS display_name,
+        COALESCE(users.team, tasks.team) AS team,
         reviewer.display_name AS reviewer_name,
         submissions.id AS proof_id
       FROM task_submissions AS submissions
       JOIN tasks ON tasks.id = submissions.task_id
-      JOIN users ON users.id = submissions.user_id
+      LEFT JOIN users ON users.id = submissions.user_id
       LEFT JOIN users AS reviewer ON reviewer.id = submissions.reviewed_by
       WHERE submissions.status IN (${placeholders})
       ORDER BY submissions.id DESC
@@ -555,9 +672,10 @@ async function createServer(options = {}) {
         url: `/api/submissions/${row.id}/proofs/${file.id}`
       })),
       events: await database.prepare(`
-        SELECT events.action, events.note, events.created_at, actor.display_name AS actor_name
+        SELECT events.action, events.note, events.created_at,
+          COALESCE(actor.display_name, 'Compte supprimé') AS actor_name
         FROM task_events AS events
-        JOIN users AS actor ON actor.id = events.actor_id
+        LEFT JOIN users AS actor ON actor.id = events.actor_id
         WHERE events.submission_id = ?
         ORDER BY events.id ASC
       `).all(row.id)
@@ -617,10 +735,29 @@ async function createServer(options = {}) {
     if (method === "POST" && pathname === "/api/register") {
       const input = requireJsonObject(await readJson(request));
       const username = typeof input.username === "string" ? input.username.trim().toLowerCase() : "";
-      if (ASSIGNED_USERNAMES.has(username)) {
-        throw new HttpError(403, "Ce nom est réservé à une personne assignée. Demande à un administrateur de créer ce compte.");
+      const person = ASSIGNED_PEOPLE.get(username);
+      if (!person) {
+        throw new HttpError(403, "L'inscription est réservée aux noms affichés pour les personnes assignées aux équipes.");
       }
-      const newUser = await createAccount({ ...input, role: "user", creationMethod: "registration" });
+      const requestedDisplayName = typeof input.displayName === "string" ? input.displayName.trim() : "";
+      if (requestedDisplayName.toLocaleLowerCase("fr") !== person.displayName.toLocaleLowerCase("fr")) {
+        throw new HttpError(400, "Le nom affiché doit correspondre à la personne sélectionnée.");
+      }
+      if (input.team !== person.team) {
+        throw new HttpError(400, "Choisis l'équipe assignée à cette personne.");
+      }
+      const claim = await database.prepare(
+        "SELECT username FROM assigned_account_claims WHERE username = ?"
+      ).get(username);
+      if (claim) throw new HttpError(409, "Un compte a déjà été créé pour cette personne. Demande de l'aide à un administrateur.");
+      const newUser = await createAccount({
+        ...input,
+        username: person.username,
+        displayName: person.displayName,
+        team: person.team,
+        role: "user",
+        creationMethod: "registration"
+      });
       await establishSession(response, newUser, request);
       return sendJson(response, 201, { user: newUser });
     }
@@ -653,6 +790,27 @@ async function createServer(options = {}) {
         creationMethod: "admin"
       });
       return sendJson(response, 201, { user: newUser });
+    }
+
+    const permanentDeleteMatch = pathname.match(/^\/api\/admin\/users\/(\d+)\/permanent$/);
+    if (method === "DELETE" && permanentDeleteMatch) {
+      requireAdmin(user);
+      const accountId = Number(permanentDeleteMatch[1]);
+      const account = await database.prepare(
+        "SELECT id, role FROM users WHERE id = ?"
+      ).get(accountId);
+      if (!account || account.role !== "user") {
+        throw new HttpError(404, "Compte utilisateur introuvable.");
+      }
+      await database.exec("BEGIN IMMEDIATE");
+      try {
+        await database.prepare("DELETE FROM users WHERE id = ? AND role = 'user'").run(accountId);
+        await database.exec("COMMIT");
+      } catch (error) {
+        if (database.isTransaction) await database.exec("ROLLBACK");
+        throw error;
+      }
+      return sendJson(response, 200, { ok: true, id: accountId, deleted: true });
     }
 
     const accountMatch = pathname.match(/^\/api\/admin\/users\/(\d+)$/);
@@ -742,7 +900,7 @@ async function createServer(options = {}) {
     }
 
     if (method === "GET" && pathname === "/api/admin/leaderboard") {
-      requireAdmin(user);
+      requireIdentity(user);
       const accounts = await database.prepare(`
         SELECT id, username, display_name, role, team
         FROM users
@@ -877,9 +1035,11 @@ async function createServer(options = {}) {
       if (currentUser.role === "admin") {
         const rows = await database.prepare(`
           SELECT task_submissions.task_id, task_submissions.status,
-            users.display_name AS submitted_by, task_submissions.submitted_at
+            COALESCE(users.display_name, tasks.assigned_to) AS submitted_by,
+            task_submissions.submitted_at
           FROM task_submissions
-          JOIN users ON users.id = task_submissions.user_id
+          JOIN tasks ON tasks.id = task_submissions.task_id
+          LEFT JOIN users ON users.id = task_submissions.user_id
           ORDER BY task_submissions.id DESC
         `).all();
         for (const row of rows) {
@@ -1111,8 +1271,7 @@ async function createServer(options = {}) {
         if (user.role !== "admin") return sendRedirect(response, "/index.html?access=denied");
       }
       if (url.pathname === "/leaderboard.html") {
-        if (!user) return sendRedirect(response, "/admin-login.html");
-        if (user.role !== "admin") return sendRedirect(response, "/index.html?access=denied");
+        if (!user) return sendRedirect(response, "/login.html");
       }
       if (url.pathname.startsWith("/api/")) {
         await handleApi(request, response, url, user);

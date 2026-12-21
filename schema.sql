@@ -41,13 +41,13 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE TABLE IF NOT EXISTS task_submissions (
   id INTEGER PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   submitted_at TEXT NOT NULL,
   proof_file TEXT NOT NULL,
   proof_name TEXT NOT NULL,
   proof_mime TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('submitted', 'approved', 'rejected')),
-  reviewed_by INTEGER REFERENCES users(id) ON DELETE RESTRICT,
+  reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   reviewed_at TEXT,
   review_note TEXT
 );
@@ -64,9 +64,14 @@ CREATE TABLE IF NOT EXISTS submission_files (
 CREATE TABLE IF NOT EXISTS task_events (
   id INTEGER PRIMARY KEY,
   submission_id INTEGER NOT NULL REFERENCES task_submissions(id) ON DELETE RESTRICT,
-  actor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   action TEXT NOT NULL CHECK (action IN ('submitted', 'approved', 'rejected')),
   note TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS assigned_account_claims (
+  username TEXT PRIMARY KEY,
   created_at TEXT NOT NULL
 );
 
