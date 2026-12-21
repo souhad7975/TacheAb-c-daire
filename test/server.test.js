@@ -234,6 +234,10 @@ test("separates logins, protects the program, and preserves admin-only task hist
     userListResult.expectedAssignees.map(person => person.name).sort(),
     ["Abdou", "Irène", "Kwami", "Wassi"]
   );
+  assert.deepEqual(
+    userListResult.expectedAssignees.map(({ name, team }) => [name, team]).sort(([left], [right]) => left.localeCompare(right)),
+    [["Abdou", "vendeur"], ["Irène", "acheteur"], ["Kwami", "vendeur"], ["Wassi", "acheteur"]]
+  );
 
   const adminCreatedUser = await postJson("/api/admin/users", {
     username: "managed-user",

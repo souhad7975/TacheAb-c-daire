@@ -193,7 +193,11 @@ async function loadUsers() {
     );
     const registeredAssignees = expected.filter(person => registeredNames.has(person.username.toLowerCase())).length;
     document.getElementById("expected-people").textContent =
-      `${registeredAssignees}/${expected.length} comptes actifs pour les ${expected.length} personnes nommées sur les tâches : ${expected.map(person => `${person.name} (@${person.username})`).join(", ")}.`;
+      `${registeredAssignees}/${expected.length} comptes actifs pour les personnes assignées aux tâches : ${expected.map(person => {
+        const status = registeredNames.has(person.username.toLowerCase()) ? "compte actif" : "compte manquant";
+        const team = teamNames[person.team] || "Équipe non définie";
+        return `${person.name} (@${person.username}) — ${team} — ${status}`;
+      }).join("; ")}.`;
     const assignedUsernames = new Set(expected.map(person => person.username.toLowerCase()));
     const accountItems = users.map(account => renderAccount(account, assignedUsernames));
     if (!users.some(account => account.role === "user")) {

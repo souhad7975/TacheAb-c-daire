@@ -636,7 +636,7 @@ async function createServer(options = {}) {
         ORDER BY CASE users.role WHEN 'admin' THEN 0 ELSE 1 END, users.display_name COLLATE NOCASE
       `).all();
       const expectedAssignees = await database.prepare(`
-        SELECT DISTINCT assigned_to AS name, assigned_username AS username
+        SELECT DISTINCT assigned_to AS name, assigned_username AS username, team
         FROM tasks
         WHERE lower(assigned_to) NOT IN ('bienvenu', 'souhad', 'responsable du projet')
       `).all();
