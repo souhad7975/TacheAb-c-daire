@@ -21,6 +21,9 @@
       <h1>Comptes et utilisateurs</h1>
       <p id="user-count" class="lead">Chargement…</p>
       <p id="expected-people" class="history-meta"></p>
+      <p class="history-meta">Cette liste concerne les comptes du site Netlify. Les comptes de l’ancienne base locale ne sont pas transférés automatiquement.</p>
+      <p class="auth-message" id="users-message" role="status" aria-live="polite"></p>
+      <button type="button" class="form-button" id="refresh-users">Actualiser les comptes</button>
       <ul id="user-list"></ul>
     </section>
     <section class="auth-card">
@@ -39,7 +42,6 @@
         <label>Mot de passe provisoire (12 caractères minimum)<input name="password" type="password" required minlength="12" maxlength="128"></label>
         <button class="form-button" type="submit">Créer le compte</button>
       </form>
-      <p class="auth-message" id="users-message" role="status" aria-live="polite"></p>
     </section>
   </main>
 </body>

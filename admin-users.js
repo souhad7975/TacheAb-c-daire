@@ -104,8 +104,7 @@ function renderEditor(account, item, assigned) {
       if (!response.ok) {
         throw new Error(result.error || `Impossible de modifier le compte (HTTP ${response.status}).`);
       }
-      message.textContent = `Compte de ${values.displayName} modifié.`;
-      await loadUsers();
+      if (await loadUsers()) message.textContent = `Compte de ${values.displayName} modifié.`;
     } catch (error) {
       message.textContent = error.message || "Impossible de modifier le compte.";
       save.disabled = false;
@@ -144,8 +143,9 @@ function renderAccount(account, assignedUsernames) {
         if (!response.ok) {
           throw new Error(result.error || `Impossible de supprimer le compte (HTTP ${response.status}).`);
         }
-        message.textContent = `Le compte de ${account.display_name} est désactivé. Son historique est conservé.`;
-        await loadUsers();
+        if (await loadUsers()) {
+          message.textContent = `Le compte de ${account.display_name} est désactivé. Son historique est conservé.`;
+        }
       } catch (error) {
         message.textContent = error.message || "Impossible de supprimer le compte.";
       }
@@ -158,8 +158,7 @@ function renderAccount(account, assignedUsernames) {
         if (!response.ok) {
           throw new Error(result.error || `Impossible de réactiver le compte (HTTP ${response.status}).`);
         }
-        message.textContent = `Le compte de ${account.display_name} est réactivé.`;
-        await loadUsers();
+        if (await loadUsers()) message.textContent = `Le compte de ${account.display_name} est réactivé.`;
       } catch (error) {
         message.textContent = error.message || "Impossible de réactiver le compte.";
       }
@@ -170,28 +169,48 @@ function renderAccount(account, assignedUsernames) {
 }
 
 async function loadUsers() {
-  const response = await fetch("/api/admin/users", { cache: "no-store" });
-  const result = await response.json().catch(() => ({}));
-  if (response.status === 401 || response.status === 403) {
-    window.location.assign("/admin-login.html");
-    return;
+  userCount.textContent = "Chargement des comptes du site…";
+  message.textContent = "";
+  try {
+    const response = await fetch("/api/admin/users", { cache: "no-store" });
+    const result = await response.json().catch(() => ({}));
+    if (response.status === 401 || response.status === 403) {
+      window.location.assign("/admin-login.html");
+      return false;
+    }
+    if (!response.ok) {
+      throw new Error(result.error || `Impossible de charger les comptes (HTTP ${response.status}).`);
+    }
+    if (!Array.isArray(result.users) || !Array.isArray(result.expectedAssignees)) {
+      throw new Error("La réponse du serveur ne contient pas la liste des comptes attendue.");
+    }
+    const users = result.users;
+    const activeUsers = users.filter(account => account.is_active);
+    userCount.textContent = `${users.length} compte(s) au total, dont ${activeUsers.filter(account => account.role === "user").length} utilisateur(s) actif(s), ${users.filter(account => account.role === "user" && !account.is_active).length} désactivé(s) et ${activeUsers.filter(account => account.role === "admin").length} administrateur(s).`;
+    const registeredNames = new Set(activeUsers.map(account => account.username.toLowerCase()));
+    const expected = result.expectedAssignees;
+    const registeredAssignees = expected.filter(person => registeredNames.has(person.username.toLowerCase())).length;
+    document.getElementById("expected-people").textContent =
+      `${registeredAssignees}/${expected.length} comptes actifs pour les ${expected.length} personnes nommées sur les tâches : ${expected.map(person => `${person.name} (@${person.username})`).join(", ")}.`;
+    const assignedUsernames = new Set(expected.map(person => person.username.toLowerCase()));
+    const accountItems = users.map(account => renderAccount(account, assignedUsernames));
+    if (!users.some(account => account.role === "user")) {
+      const emptyState = document.createElement("li");
+      emptyState.textContent = "Aucun compte utilisateur n'est enregistré sur ce site. Les comptes de l'ancienne base locale doivent être recréés ici.";
+      accountItems.push(emptyState);
+    }
+    userList.replaceChildren(...accountItems);
+    return true;
+  } catch (error) {
+    userCount.textContent = "Impossible de charger les comptes.";
+    userList.replaceChildren();
+    message.textContent = error.message || "Impossible de charger les comptes. Vérifie la connexion puis réessaie.";
+    return false;
   }
-  if (!response.ok) {
-    throw new Error(result.error || `Impossible de charger les comptes (HTTP ${response.status}).`);
-  }
-  const users = result.users || [];
-  const activeUsers = users.filter(user => user.is_active);
-  userCount.textContent = `${users.length} compte(s) au total, dont ${activeUsers.filter(user => user.role === "user").length} utilisateur(s) actif(s), ${users.filter(user => user.role === "user" && !user.is_active).length} désactivé(s) et ${activeUsers.filter(user => user.role === "admin").length} administrateur(s).`;
-  const registeredNames = new Set(activeUsers.map(user => user.username.toLowerCase()));
-  const expected = result.expectedAssignees || [];
-  const registeredAssignees = expected.filter(person => registeredNames.has(person.username.toLowerCase())).length;
-  document.getElementById("expected-people").textContent =
-    `${registeredAssignees}/${expected.length} comptes créés pour les ${expected.length} personnes nommées sur les tâches : ${expected.map(person => `${person.name} (@${person.username})`).join(", ")}.`;
-  const assignedUsernames = new Set(expected.map(person => person.username.toLowerCase()));
-  userList.replaceChildren(...users.map(user => renderAccount(user, assignedUsernames)));
 }
 
 document.getElementById("logout-button").addEventListener("click", logout);
+document.getElementById("refresh-users").addEventListener("click", loadUsers);
 document.getElementById("create-user-form").addEventListener("submit", async event => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -210,8 +229,9 @@ document.getElementById("create-user-form").addEventListener("submit", async eve
       throw new Error(result.error || `Impossible de créer le compte (HTTP ${response.status}).`);
     }
     form.reset();
-    message.textContent = `Compte utilisateur créé pour ${result.user.displayName}. Remets ses identifiants en privé.`;
-    await loadUsers();
+    if (await loadUsers()) {
+      message.textContent = `Compte utilisateur créé pour ${result.user.displayName}. Remets ses identifiants en privé.`;
+    }
   } catch (error) {
     message.textContent = error.message || "Impossible de créer le compte.";
   } finally {
@@ -233,5 +253,6 @@ fetch("/api/session", { cache: "no-store" })
     return loadUsers();
   })
   .catch(error => {
+    userCount.textContent = "Impossible de vérifier l'administrateur.";
     message.textContent = error.message || "Impossible de charger les comptes.";
   });
