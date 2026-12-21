@@ -73,11 +73,12 @@ test("adds account creator fields to an existing SQLite database", async () => {
     await migratedServer.closeDatabase();
     const migratedDatabase = new DatabaseSync(path.join(legacyDataDir, "boutique.sqlite"), { readOnly: true });
     const user = migratedDatabase.prepare(
-      "SELECT created_by, creation_method FROM users WHERE username = 'legacy-user'"
+      "SELECT created_by, creation_method, is_active FROM users WHERE username = 'legacy-user'"
     ).get();
     migratedDatabase.close();
     assert.equal(user.created_by, null);
     assert.equal(user.creation_method, "registration");
+    assert.equal(user.is_active, 1);
   } finally {
     fs.rmSync(legacyDataDir, { recursive: true, force: true });
   }
@@ -249,6 +250,74 @@ test("separates logins, protects the program, and preserves admin-only task hist
   const managedAccount = (await updatedUsers.json()).users.find(account => account.username === "managed-user");
   assert.equal(managedAccount.created_by_name, "Bienvenu");
   assert.equal(managedAccount.creation_method, "admin");
+  assert.equal(managedAccount.is_active, 1);
+  const forbiddenEdit = await fetch(`${baseUrl}/api/admin/users/${managedAccount.id}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: userCookie
+    },
+    body: JSON.stringify({ displayName: "Modifié par un utilisateur" })
+  });
+  assert.equal(forbiddenEdit.status, 403);
+  const forbiddenDelete = await fetch(`${baseUrl}/api/admin/users/${managedAccount.id}`, {
+    method: "DELETE",
+    headers: { Cookie: userCookie }
+  });
+  assert.equal(forbiddenDelete.status, 403);
+
+  const assignedKwami = userListResult.users.find(account => account.username === "Kwami");
+  const assignedAccountEdit = await fetch(`${baseUrl}/api/admin/users/${assignedKwami.id}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: adminCookie
+    },
+    body: JSON.stringify({ username: "different-name", displayName: "Kwami", team: "acheteur" })
+  });
+  assert.equal(assignedAccountEdit.status, 409);
+
+  const managedAccountEdit = await fetch(`${baseUrl}/api/admin/users/${managedAccount.id}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Cookie: adminCookie
+    },
+    body: JSON.stringify({
+      username: "managed-user-renamed",
+      displayName: "Compte modifié",
+      team: "acheteur",
+      password: "ResetManagedPass123!"
+    })
+  });
+  assert.equal(managedAccountEdit.status, 200);
+  const renamedLogin = await postJson("/api/login", {
+    username: "managed-user-renamed",
+    password: "ResetManagedPass123!"
+  });
+  assert.equal(renamedLogin.status, 200);
+  const renamedCookie = sessionCookie(renamedLogin);
+  const deactivation = await fetch(`${baseUrl}/api/admin/users/${managedAccount.id}`, {
+    method: "DELETE",
+    headers: { Cookie: adminCookie }
+  });
+  assert.equal(deactivation.status, 200);
+  const disabledSession = await fetch(`${baseUrl}/api/session`, {
+    headers: { Cookie: renamedCookie }
+  });
+  assert.equal((await disabledSession.json()).user, null);
+  const disabledLogin = await postJson("/api/login", {
+    username: "managed-user-renamed",
+    password: "ResetManagedPass123!"
+  });
+  assert.equal(disabledLogin.status, 401);
+  const reactivation = await postJson(`/api/admin/users/${managedAccount.id}/restore`, {}, adminCookie);
+  assert.equal(reactivation.status, 200);
+  const reactivatedLogin = await postJson("/api/login", {
+    username: "managed-user-renamed",
+    password: "ResetManagedPass123!"
+  });
+  assert.equal(reactivatedLogin.status, 200);
 
   const historyResponse = await fetch(`${baseUrl}/api/history`, {
     headers: { Cookie: userCookie }
@@ -434,8 +503,9 @@ test("separates logins, protects the program, and preserves admin-only task hist
   });
   assert.equal(leaderboardResponse.status, 200);
   const standings = (await leaderboardResponse.json()).records;
-  assert.ok(standings.some(record => record.username.toLowerCase() === "bienvenu"));
-  assert.ok(standings.some(record => record.username.toLowerCase() === "souhad"));
+  assert.equal(standings.some(record => record.username.toLowerCase() === "bienvenu"), false);
+  assert.equal(standings.some(record => record.username.toLowerCase() === "souhad"), false);
+  assert.equal(standings.length, 4);
   const kwamiStanding = standings.find(record => record.username.toLowerCase() === "kwami");
   assert.equal(kwamiStanding.onTimePoints, 20);
   assert.equal(kwamiStanding.latePoints, 0);

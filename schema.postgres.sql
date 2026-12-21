@@ -13,12 +13,14 @@ CREATE TABLE IF NOT EXISTS users (
   team TEXT CHECK (team IN ('vendeur', 'acheteur', 'mobile') OR team IS NULL),
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   creation_method TEXT NOT NULL DEFAULT 'registration' CHECK (creation_method IN ('registration', 'admin', 'system')),
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TEXT NOT NULL
 );
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS created_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS creation_method TEXT NOT NULL DEFAULT 'registration'
   CHECK (creation_method IN ('registration', 'admin', 'system'));
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
 
 CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_unique ON users (lower(username));
 

@@ -5,9 +5,168 @@ const userCount = document.getElementById("user-count");
 const message = document.getElementById("users-message");
 const teamNames = { vendeur: "Vendeur", acheteur: "Acheteur", mobile: "Mobile et suivi" };
 
+function makeButton(label, action, className = "form-button") {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.textContent = label;
+  button.addEventListener("click", action);
+  return button;
+}
+
 async function logout() {
   await fetch("/api/logout", { method: "POST" });
   window.location.assign("/admin-login.html");
+}
+
+function makeField(labelText, name, value, type = "text") {
+  const label = document.createElement("label");
+  label.textContent = labelText;
+  const input = document.createElement("input");
+  input.name = name;
+  input.type = type;
+  input.value = value || "";
+  input.required = type !== "password";
+  if (name === "username") {
+    input.minLength = 3;
+    input.maxLength = 30;
+    input.autocomplete = "off";
+  }
+  if (name === "displayName") {
+    input.minLength = 2;
+    input.maxLength = 50;
+  }
+  if (type === "password") {
+    input.minLength = 12;
+    input.maxLength = 128;
+    input.autocomplete = "new-password";
+    input.placeholder = "Laisser vide pour conserver le mot de passe";
+  }
+  label.append(input);
+  return { label, input };
+}
+
+function makeTeamField(value) {
+  const label = document.createElement("label");
+  label.textContent = "Équipe";
+  const select = document.createElement("select");
+  select.name = "team";
+  for (const [team, name] of Object.entries(teamNames)) {
+    const option = document.createElement("option");
+    option.value = team;
+    option.textContent = name;
+    option.selected = team === value;
+    select.append(option);
+  }
+  label.append(select);
+  return { label, input: select };
+}
+
+function renderEditor(account, item, assigned) {
+  const form = document.createElement("form");
+  form.className = "auth-form account-edit-form";
+  const displayName = makeField("Nom affiché", "displayName", account.display_name);
+  const username = makeField("Nom d'utilisateur", "username", account.username);
+  const team = makeTeamField(account.team);
+  const password = makeField("Nouveau mot de passe provisoire (optionnel)", "password", "", "password");
+  if (assigned) {
+    username.input.disabled = true;
+    team.input.disabled = true;
+  }
+  form.append(displayName.label, username.label, team.label, password.label);
+  if (assigned) {
+    const note = document.createElement("p");
+    note.className = "history-meta";
+    note.textContent = "Le nom d'utilisateur et l'équipe sont liés aux tâches assignées; seuls le nom affiché et le mot de passe peuvent changer.";
+    form.append(note);
+  }
+  const actions = document.createElement("div");
+  actions.className = "account-actions";
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.className = "form-button";
+  save.textContent = "Enregistrer";
+  actions.append(save, makeButton("Annuler", () => loadUsers()));
+  form.append(actions);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!form.reportValidity()) return;
+    save.disabled = true;
+    const values = Object.fromEntries(new FormData(form).entries());
+    if (!values.password) delete values.password;
+    try {
+      const response = await fetch(`/api/admin/users/${account.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(values)
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result.error || `Impossible de modifier le compte (HTTP ${response.status}).`);
+      }
+      message.textContent = `Compte de ${values.displayName} modifié.`;
+      await loadUsers();
+    } catch (error) {
+      message.textContent = error.message || "Impossible de modifier le compte.";
+      save.disabled = false;
+    }
+  });
+  item.append(form);
+}
+
+function renderAccount(account, assignedUsernames) {
+  const item = document.createElement("li");
+  item.className = "account-entry";
+  const details = document.createElement("div");
+  const role = account.role === "admin" ? "Administrateur" : "Utilisateur";
+  const team = account.team ? ` · ${teamNames[account.team]}` : "";
+  const source = account.creation_method === "admin"
+    ? ` · créé par ${account.created_by_name || "un administrateur"}`
+    : account.creation_method === "system" ? " · compte administrateur initial" : " · inscription";
+  const status = account.is_active ? " · Actif" : " · Supprimé (désactivé)";
+  details.textContent = `${account.display_name} (@${account.username}) · ${role}${team}${source} · créé le ${new Date(account.created_at).toLocaleDateString("fr-FR")}${status}`;
+  item.append(details);
+  if (account.role !== "user") return item;
+
+  const actions = document.createElement("div");
+  actions.className = "account-actions";
+  if (account.is_active) {
+    const assigned = assignedUsernames.has(account.username.toLowerCase());
+    actions.append(makeButton("Modifier", () => {
+      item.replaceChildren(details);
+      renderEditor(account, item, assigned);
+    }));
+    actions.append(makeButton("Supprimer", async () => {
+      if (!window.confirm(`Désactiver le compte de ${account.display_name} ? Son historique et ses preuves seront conservés.`)) return;
+      try {
+        const response = await fetch(`/api/admin/users/${account.id}`, { method: "DELETE" });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(result.error || `Impossible de supprimer le compte (HTTP ${response.status}).`);
+        }
+        message.textContent = `Le compte de ${account.display_name} est désactivé. Son historique est conservé.`;
+        await loadUsers();
+      } catch (error) {
+        message.textContent = error.message || "Impossible de supprimer le compte.";
+      }
+    }, "form-button account-delete"));
+  } else {
+    actions.append(makeButton("Réactiver", async () => {
+      try {
+        const response = await fetch(`/api/admin/users/${account.id}/restore`, { method: "POST" });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(result.error || `Impossible de réactiver le compte (HTTP ${response.status}).`);
+        }
+        message.textContent = `Le compte de ${account.display_name} est réactivé.`;
+        await loadUsers();
+      } catch (error) {
+        message.textContent = error.message || "Impossible de réactiver le compte.";
+      }
+    }));
+  }
+  item.append(actions);
+  return item;
 }
 
 async function loadUsers() {
@@ -21,22 +180,15 @@ async function loadUsers() {
     throw new Error(result.error || `Impossible de charger les comptes (HTTP ${response.status}).`);
   }
   const users = result.users || [];
-  userCount.textContent = `${users.length} compte(s) au total, dont ${users.filter(user => user.role === "user").length} utilisateur(s) et ${users.filter(user => user.role === "admin").length} administrateur(s).`;
-  const registeredNames = new Set(users.map(user => user.username.toLowerCase()));
+  const activeUsers = users.filter(user => user.is_active);
+  userCount.textContent = `${users.length} compte(s) au total, dont ${activeUsers.filter(user => user.role === "user").length} utilisateur(s) actif(s), ${users.filter(user => user.role === "user" && !user.is_active).length} désactivé(s) et ${activeUsers.filter(user => user.role === "admin").length} administrateur(s).`;
+  const registeredNames = new Set(activeUsers.map(user => user.username.toLowerCase()));
   const expected = result.expectedAssignees || [];
   const registeredAssignees = expected.filter(person => registeredNames.has(person.username.toLowerCase())).length;
   document.getElementById("expected-people").textContent =
     `${registeredAssignees}/${expected.length} comptes créés pour les ${expected.length} personnes nommées sur les tâches : ${expected.map(person => `${person.name} (@${person.username})`).join(", ")}.`;
-  userList.replaceChildren(...users.map(user => {
-    const item = document.createElement("li");
-    const role = user.role === "admin" ? "Administrateur" : "Utilisateur";
-    const team = user.team ? ` · ${teamNames[user.team]}` : "";
-    const source = user.creation_method === "admin"
-      ? ` · créé par ${user.created_by_name || "un administrateur"}`
-      : user.creation_method === "system" ? " · compte administrateur initial" : " · inscription";
-    item.textContent = `${user.display_name} (@${user.username}) · ${role}${team}${source} · créé le ${new Date(user.created_at).toLocaleDateString("fr-FR")}`;
-    return item;
-  }));
+  const assignedUsernames = new Set(expected.map(person => person.username.toLowerCase()));
+  userList.replaceChildren(...users.map(user => renderAccount(user, assignedUsernames)));
 }
 
 document.getElementById("logout-button").addEventListener("click", logout);

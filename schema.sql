@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
   team TEXT CHECK (team IN ('vendeur', 'acheteur', 'mobile') OR team IS NULL),
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   creation_method TEXT NOT NULL DEFAULT 'registration' CHECK (creation_method IN ('registration', 'admin', 'system')),
+  is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
   created_at TEXT NOT NULL
 );
 

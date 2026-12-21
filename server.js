@@ -356,7 +356,7 @@ async function getIdentity(request, database) {
     SELECT users.id, users.username, users.display_name, users.role, users.team
     FROM sessions
     JOIN users ON users.id = sessions.user_id
-    WHERE sessions.token_hash = ? AND sessions.expires_at > ?
+    WHERE sessions.token_hash = ? AND sessions.expires_at > ? AND users.is_active = TRUE
   `).get(hashToken(token), new Date().toISOString());
   if (!row) return null;
   if (row.role === "admin" && !Object.hasOwn(ADMIN_ACCOUNTS, row.username.toLowerCase())) return null;
@@ -430,6 +430,9 @@ async function createServer(options = {}) {
     }
     if (!userColumns.includes("creation_method")) {
       database.exec("ALTER TABLE users ADD COLUMN creation_method TEXT NOT NULL DEFAULT 'registration'");
+    }
+    if (!userColumns.includes("is_active")) {
+      database.exec("ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1");
     }
     const taskColumns = database.prepare("PRAGMA table_info(tasks)").all().map(column => column.name);
     if (!taskColumns.includes("assigned_to")) {
@@ -569,7 +572,7 @@ async function createServer(options = {}) {
       return sendJson(response, 200, { user });
     }
 
-    if (method === "POST") validateOrigin(request);
+    if (["POST", "PATCH", "DELETE"].includes(method)) validateOrigin(request);
 
     if (method === "POST" && pathname === "/api/admin-login") {
       const input = requireJsonObject(await readJson(request));
@@ -626,7 +629,8 @@ async function createServer(options = {}) {
       requireAdmin(user);
       const users = await database.prepare(`
         SELECT users.id, users.username, users.display_name, users.team, users.role,
-          users.created_at, users.creation_method, creator.display_name AS created_by_name
+          users.created_at, users.creation_method, users.is_active,
+          creator.display_name AS created_by_name
         FROM users
         LEFT JOIN users AS creator ON creator.id = users.created_by
         ORDER BY CASE users.role WHEN 'admin' THEN 0 ELSE 1 END, users.display_name COLLATE NOCASE
@@ -650,6 +654,92 @@ async function createServer(options = {}) {
         creationMethod: "admin"
       });
       return sendJson(response, 201, { user: newUser });
+    }
+
+    const accountMatch = pathname.match(/^\/api\/admin\/users\/(\d+)$/);
+    if (method === "PATCH" && accountMatch) {
+      requireAdmin(user);
+      const input = requireJsonObject(await readJson(request));
+      const accountId = Number(accountMatch[1]);
+      const account = await database.prepare(`
+        SELECT id, username, display_name, team, role, is_active, password_salt, password_hash
+        FROM users WHERE id = ?
+      `).get(accountId);
+      if (!account || account.role !== "user") {
+        throw new HttpError(404, "Compte utilisateur introuvable.");
+      }
+      if (!account.is_active) throw new HttpError(409, "Réactive ce compte avant de le modifier.");
+
+      const username = typeof input.username === "string" ? input.username.trim() : account.username;
+      const displayName = typeof input.displayName === "string" ? input.displayName.trim() : account.display_name;
+      const team = typeof input.team === "string" ? input.team : account.team;
+      const password = typeof input.password === "string" ? input.password : "";
+      const normalizedUsername = username.toLowerCase();
+      if (!/^[A-Za-z0-9_.-]{3,30}$/.test(username)) {
+        throw new HttpError(400, "Le nom d'utilisateur doit contenir 3 à 30 lettres, chiffres, points, tirets ou soulignés.");
+      }
+      if (displayName.length < 2 || displayName.length > 50) {
+        throw new HttpError(400, "Le nom affiché doit contenir entre 2 et 50 caractères.");
+      }
+      if (!Object.hasOwn(TEAM_NAMES, team)) throw new HttpError(400, "Choisis une équipe valide.");
+      if (password && (password.length < 12 || password.length > 128)) {
+        throw new HttpError(400, "Le nouveau mot de passe doit contenir entre 12 et 128 caractères.");
+      }
+      const currentUsername = account.username.toLowerCase();
+      if (ASSIGNED_USERNAMES.has(currentUsername)
+        && (normalizedUsername !== currentUsername || team !== account.team)) {
+        throw new HttpError(409, "Le nom et l'équipe de ce compte sont liés à ses tâches assignées; seul son nom affiché ou son mot de passe peut changer.");
+      }
+      if (normalizedUsername !== currentUsername && ASSIGNED_USERNAMES.has(normalizedUsername)) {
+        throw new HttpError(409, "Ce nom est réservé à une personne assignée à des tâches.");
+      }
+      const salt = password ? crypto.randomBytes(16).toString("hex") : account.password_salt;
+      const hash = password ? passwordHash(password, salt) : account.password_hash;
+      try {
+        const updated = await database.prepare(`
+          UPDATE users
+          SET username = ?, display_name = ?, team = ?, password_salt = ?, password_hash = ?
+          WHERE id = ? AND role = 'user' AND is_active = TRUE
+        `).run(username, displayName, team, salt, hash, accountId);
+        if (!updated.changes) throw new HttpError(409, "Ce compte a été modifié entre-temps. Actualise la page.");
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        if (error.code === "23505" || /UNIQUE constraint failed|duplicate key/i.test(error.message)) {
+          throw new HttpError(409, "Ce nom d'utilisateur est déjà utilisé.");
+        }
+        throw error;
+      }
+      return sendJson(response, 200, { ok: true, id: accountId });
+    }
+
+    if (method === "DELETE" && accountMatch) {
+      requireAdmin(user);
+      const accountId = Number(accountMatch[1]);
+      const account = await database.prepare(
+        "SELECT id, role, is_active FROM users WHERE id = ?"
+      ).get(accountId);
+      if (!account || account.role !== "user") {
+        throw new HttpError(404, "Compte utilisateur introuvable.");
+      }
+      if (!account.is_active) throw new HttpError(409, "Ce compte est déjà supprimé.");
+      await database.prepare("UPDATE users SET is_active = FALSE WHERE id = ? AND role = 'user'").run(accountId);
+      await database.prepare("DELETE FROM sessions WHERE user_id = ?").run(accountId);
+      return sendJson(response, 200, { ok: true, id: accountId, active: false });
+    }
+
+    const restoreMatch = pathname.match(/^\/api\/admin\/users\/(\d+)\/restore$/);
+    if (method === "POST" && restoreMatch) {
+      requireAdmin(user);
+      const accountId = Number(restoreMatch[1]);
+      const account = await database.prepare(
+        "SELECT id, role, is_active FROM users WHERE id = ?"
+      ).get(accountId);
+      if (!account || account.role !== "user") {
+        throw new HttpError(404, "Compte utilisateur introuvable.");
+      }
+      if (account.is_active) throw new HttpError(409, "Ce compte est déjà actif.");
+      await database.prepare("UPDATE users SET is_active = TRUE WHERE id = ? AND role = 'user'").run(accountId);
+      return sendJson(response, 200, { ok: true, id: accountId, active: true });
     }
 
     if (method === "GET" && pathname === "/api/admin/leaderboard") {
@@ -689,18 +779,9 @@ async function createServer(options = {}) {
         pendingTasks: 0,
         undeliveredTasks: 0
       });
-      for (const [username, displayName] of Object.entries(ADMIN_ACCOUNTS)) {
-        const account = usersByName.get(username);
-        const firstAssignedTask = TASKS.find(task => task.assignedUsername === username);
-        standings.set(username, createStanding(
-          username,
-          displayName,
-          account,
-          firstAssignedTask ? firstAssignedTask.teamName : null
-        ));
-      }
       for (const task of TASKS) {
-        if (task.assignedUsername === "responsable-du-projet") continue;
+        if (task.assignedUsername === "responsable-du-projet"
+          || Object.hasOwn(ADMIN_ACCOUNTS, task.assignedUsername.toLowerCase())) continue;
         const key = task.assignedUsername.toLowerCase();
         let standing = standings.get(key);
         if (!standing) {
@@ -754,7 +835,7 @@ async function createServer(options = {}) {
       if (password.length > 128) throw new HttpError(400, "Mot de passe invalide.");
       const row = await database.prepare(`
         SELECT id, username, display_name, password_salt, password_hash, role, team
-        FROM users WHERE lower(username) = lower(?)
+        FROM users WHERE lower(username) = lower(?) AND is_active = TRUE
       `).get(username);
       if (!row || row.role !== "user"
         || !passwordMatches(password, row.password_salt, row.password_hash)) {

@@ -34,6 +34,11 @@ main{max-width:960px;margin:0 auto;padding:24px 16px 60px}
 .history-record{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
 .history-record img{display:block;max-width:100%;max-height:360px;object-fit:contain;border:1px solid var(--line);border-radius:8px;margin:10px 0}
 .history-meta{color:var(--muted);font-size:14px}
+.account-entry{display:grid;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
+.account-actions{display:flex;gap:8px;flex-wrap:wrap}
+.account-actions .form-button{min-height:36px;padding:6px 12px}
+.account-delete{background:transparent;color:var(--late);border:1px solid var(--late)}
+.account-edit-form{margin:8px 0 14px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
 .history-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .history-action.reject{background:transparent;color:var(--late);border:1px solid var(--late)}
 .history-event{border-left:2px solid var(--line);padding-left:10px;margin:6px 0;font-size:13px;color:var(--muted)}
