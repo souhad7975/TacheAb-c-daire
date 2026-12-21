@@ -671,30 +671,41 @@ async function createServer(options = {}) {
       }
       const usersByName = new Map(accounts.map(account => [account.username.toLowerCase(), account]));
       const standings = new Map();
+      const createStanding = (username, displayName, account = null, team = null) => ({
+        username: account ? account.username : username,
+        displayName: account ? account.display_name : displayName,
+        role: account ? account.role : null,
+        team: account && account.team ? account.team : team,
+        accountExists: Boolean(account),
+        possiblePoints: 0,
+        onTimePoints: 0,
+        latePoints: 0,
+        pendingPoints: 0,
+        undeliveredPoints: 0,
+        overduePenaltyPoints: 0,
+        approvedTasks: 0,
+        onTimeTasks: 0,
+        lateTasks: 0,
+        pendingTasks: 0,
+        undeliveredTasks: 0
+      });
+      for (const [username, displayName] of Object.entries(ADMIN_ACCOUNTS)) {
+        const account = usersByName.get(username);
+        const firstAssignedTask = TASKS.find(task => task.assignedUsername === username);
+        standings.set(username, createStanding(
+          username,
+          displayName,
+          account,
+          firstAssignedTask ? firstAssignedTask.teamName : null
+        ));
+      }
       for (const task of TASKS) {
         if (task.assignedUsername === "responsable-du-projet") continue;
         const key = task.assignedUsername.toLowerCase();
         let standing = standings.get(key);
         if (!standing) {
           const account = usersByName.get(key);
-          standing = {
-            username: account ? account.username : task.assignedUsername,
-            displayName: account ? account.display_name : task.assignedTo,
-            role: account ? account.role : null,
-            team: account ? account.team : task.teamName,
-            accountExists: Boolean(account),
-            possiblePoints: 0,
-            onTimePoints: 0,
-            latePoints: 0,
-            pendingPoints: 0,
-            undeliveredPoints: 0,
-            overduePenaltyPoints: 0,
-            approvedTasks: 0,
-            onTimeTasks: 0,
-            lateTasks: 0,
-            pendingTasks: 0,
-            undeliveredTasks: 0
-          };
+          standing = createStanding(task.assignedUsername, task.assignedTo, account, task.teamName);
           standings.set(key, standing);
         }
         standing.possiblePoints += task.points;

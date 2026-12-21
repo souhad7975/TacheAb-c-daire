@@ -434,6 +434,8 @@ test("separates logins, protects the program, and preserves admin-only task hist
   });
   assert.equal(leaderboardResponse.status, 200);
   const standings = (await leaderboardResponse.json()).records;
+  assert.ok(standings.some(record => record.username.toLowerCase() === "bienvenu"));
+  assert.ok(standings.some(record => record.username.toLowerCase() === "souhad"));
   const kwamiStanding = standings.find(record => record.username.toLowerCase() === "kwami");
   assert.equal(kwamiStanding.onTimePoints, 20);
   assert.equal(kwamiStanding.latePoints, 0);
