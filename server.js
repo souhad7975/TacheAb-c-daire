@@ -639,7 +639,6 @@ async function createServer(options = {}) {
         SELECT DISTINCT assigned_to AS name, assigned_username AS username
         FROM tasks
         WHERE lower(assigned_to) NOT IN ('bienvenu', 'souhad', 'responsable du projet')
-        ORDER BY assigned_to COLLATE NOCASE
       `).all();
       return sendJson(response, 200, { users, expectedAssignees });
     }

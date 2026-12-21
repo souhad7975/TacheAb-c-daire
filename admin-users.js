@@ -188,7 +188,9 @@ async function loadUsers() {
     const activeUsers = users.filter(account => account.is_active);
     userCount.textContent = `${users.length} compte(s) au total, dont ${activeUsers.filter(account => account.role === "user").length} utilisateur(s) actif(s), ${users.filter(account => account.role === "user" && !account.is_active).length} désactivé(s) et ${activeUsers.filter(account => account.role === "admin").length} administrateur(s).`;
     const registeredNames = new Set(activeUsers.map(account => account.username.toLowerCase()));
-    const expected = result.expectedAssignees;
+    const expected = [...result.expectedAssignees].sort((left, right) =>
+      left.name.localeCompare(right.name, "fr")
+    );
     const registeredAssignees = expected.filter(person => registeredNames.has(person.username.toLowerCase())).length;
     document.getElementById("expected-people").textContent =
       `${registeredAssignees}/${expected.length} comptes actifs pour les ${expected.length} personnes nommées sur les tâches : ${expected.map(person => `${person.name} (@${person.username})`).join(", ")}.`;
