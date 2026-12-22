@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_salt TEXT NOT NULL,
   password_hash TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
-  team TEXT CHECK (team IN ('vendeur', 'acheteur', 'mobile') OR team IS NULL),
+  team TEXT CHECK (team IN ('vendeur', 'acheteur', 'mobile', 'backend', 'securite') OR team IS NULL),
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   creation_method TEXT NOT NULL DEFAULT 'registration' CHECK (creation_method IN ('registration', 'admin', 'system')),
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -21,6 +21,26 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS created_by INTEGER REFERENCES users(i
 ALTER TABLE users ADD COLUMN IF NOT EXISTS creation_method TEXT NOT NULL DEFAULT 'registration'
   CHECK (creation_method IN ('registration', 'admin', 'system'));
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'users'::regclass
+      AND conname = 'users_team_check'
+      AND pg_get_constraintdef(oid) NOT LIKE '%backend%'
+  ) THEN
+    ALTER TABLE users DROP CONSTRAINT users_team_check;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'users'::regclass AND conname = 'users_team_check'
+  ) THEN
+    ALTER TABLE users ADD CONSTRAINT users_team_check
+      CHECK (team IN ('vendeur', 'acheteur', 'mobile', 'backend', 'securite') OR team IS NULL);
+  END IF;
+END;
+$$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_unique ON users (lower(username));
 

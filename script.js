@@ -27,7 +27,13 @@ const DEPS = {
   A2: ["V2"], M2: ["V2"], A3: ["V3"], M3: ["V2", "V3"],
   A4: ["V4"], M4: ["V3", "V4"], M5: ["V4"], M6: ["V4"], V5: ["A5"]
 };
-const TEAM_NAMES = { vendeur: "Vendeur", acheteur: "Acheteur", mobile: "Mobile et suivi" };
+const TEAM_NAMES = {
+  vendeur: "Vendeur",
+  acheteur: "Acheteur",
+  mobile: "Mobile et suivi",
+  backend: "Backend",
+  securite: "Sécurité"
+};
 const MAX_PROOF_FILES = 5;
 const MAX_PROOF_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_PROOF_TOTAL_BYTES = 15 * 1024 * 1024;
@@ -314,7 +320,9 @@ async function initialize() {
       leaderboardLink.hidden = false;
       accountIntro.textContent = currentUser.role === "admin"
         ? "Tu es connecté en tant qu'administrateur. Consulte Suivi pour traiter les preuves, puis Historique pour les décisions enregistrées."
-        : `Tu es connecté à l'équipe ${TEAM_NAMES[currentUser.team]}. Envoie les preuves depuis les tâches débloquées.`;
+        : ["backend", "securite"].includes(currentUser.team)
+          ? `Tu es connecté à l'équipe ${TEAM_NAMES[currentUser.team]}. Aucune tâche dédiée n'est encore attribuée à cette équipe.`
+          : `Tu es connecté à l'équipe ${TEAM_NAMES[currentUser.team]}. Envoie les preuves depuis les tâches débloquées.`;
       await loadState();
       if (currentUser.role === "admin") {
         document.getElementById("review-queue-panel").hidden = false;

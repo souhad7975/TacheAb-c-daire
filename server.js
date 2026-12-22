@@ -34,6 +34,12 @@ const TASKS = [
   teamName: team < 0 ? null : TEAMS[team]
 }));
 const ASSIGNED_PEOPLE = new Map();
+for (const person of [
+  { username: "darryl", displayName: "Darryl", team: "backend" },
+  { username: "germain", displayName: "Germain", team: "securite" }
+]) {
+  ASSIGNED_PEOPLE.set(person.username, person);
+}
 for (const task of TASKS) {
   const username = task.assignedUsername.toLowerCase();
   if (task.team >= 0 && !Object.hasOwn(ADMIN_ACCOUNTS, username)) {
@@ -49,7 +55,13 @@ const DEPENDENCIES = {
   A2: ["V2"], M2: ["V2"], A3: ["V3"], M3: ["V2", "V3"],
   A4: ["V4"], M4: ["V3", "V4"], M5: ["V4"], M6: ["V4"], V5: ["A5"]
 };
-const TEAM_NAMES = { vendeur: "Vendeur", acheteur: "Acheteur", mobile: "Mobile" };
+const TEAM_NAMES = {
+  vendeur: "Vendeur",
+  acheteur: "Acheteur",
+  mobile: "Mobile et suivi",
+  backend: "Backend",
+  securite: "Sécurité"
+};
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_PROOF_FILES = 5;
 const IS_NETLIFY = process.env.NETLIFY === "true";
@@ -377,6 +389,48 @@ function migrateSQLiteSubmissionAccountReferences(database) {
   if (violations.length) throw new Error("SQLite account-reference migration left foreign-key violations.");
 }
 
+function migrateSQLiteUserTeams(database) {
+  const { sql } = database.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'"
+  ).get();
+  if (sql.includes("'backend'") && sql.includes("'securite'")) return;
+
+  database.exec("PRAGMA foreign_keys = OFF");
+  try {
+    database.exec("BEGIN IMMEDIATE");
+    database.exec(`
+      CREATE TABLE users_with_extended_teams (
+        id INTEGER PRIMARY KEY,
+        username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        display_name TEXT NOT NULL,
+        password_salt TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+        team TEXT CHECK (team IN ('vendeur', 'acheteur', 'mobile', 'backend', 'securite') OR team IS NULL),
+        created_by INTEGER REFERENCES users_with_extended_teams(id) ON DELETE SET NULL,
+        creation_method TEXT NOT NULL DEFAULT 'registration' CHECK (creation_method IN ('registration', 'admin', 'system')),
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO users_with_extended_teams
+        (id, username, display_name, password_salt, password_hash, role, team, created_by, creation_method, is_active, created_at)
+      SELECT id, username, display_name, password_salt, password_hash, role, team, created_by, creation_method, is_active, created_at
+      FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_with_extended_teams RENAME TO users;
+      CREATE UNIQUE INDEX users_username_lower_unique ON users (lower(username));
+    `);
+    database.exec("COMMIT");
+  } catch (error) {
+    if (database.isTransaction) database.exec("ROLLBACK");
+    throw error;
+  } finally {
+    database.exec("PRAGMA foreign_keys = ON");
+  }
+  const violations = database.prepare("PRAGMA foreign_key_check").all();
+  if (violations.length) throw new Error("SQLite user-team migration left foreign-key violations.");
+}
+
 function createProofStorage() {
   const supabaseUrl = process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -535,6 +589,7 @@ async function createServer(options = {}) {
     if (!taskColumns.includes("assigned_username")) {
       database.exec("ALTER TABLE tasks ADD COLUMN assigned_username TEXT NOT NULL DEFAULT ''");
     }
+    migrateSQLiteUserTeams(database);
     migrateSQLiteSubmissionAccountReferences(database);
   }
   const claimAssignedAccount = database.prepare(`
@@ -777,6 +832,16 @@ async function createServer(options = {}) {
         FROM tasks
         WHERE lower(assigned_to) NOT IN ('bienvenu', 'souhad', 'responsable du projet')
       `).all();
+      const expectedUsernames = new Set(expectedAssignees.map(person => person.username.toLowerCase()));
+      for (const person of ASSIGNED_PEOPLE.values()) {
+        if (!expectedUsernames.has(person.username)) {
+          expectedAssignees.push({
+            name: person.displayName,
+            username: person.username,
+            team: person.team
+          });
+        }
+      }
       return sendJson(response, 200, { users, expectedAssignees });
     }
 

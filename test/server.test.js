@@ -308,6 +308,19 @@ test("separates logins, protects the program, and preserves admin-only task hist
     userCookies[account.username.toLowerCase()] = sessionCookie(login);
   }
 
+  for (const person of [
+    { username: "darryl", displayName: "Darryl", team: "backend", password: "DarrylBackendPass123!" },
+    { username: "germain", displayName: "Germain", team: "securite", password: "GermainSecurityPass123!" }
+  ]) {
+    const signup = await postJson("/api/register", person);
+    assert.equal(signup.status, 201);
+    const signupResult = await signup.json();
+    assert.equal(signupResult.user.team, person.team);
+    userCookies[person.username] = sessionCookie(signup);
+    const duplicate = await postJson("/api/register", person);
+    assert.equal(duplicate.status, 409);
+  }
+
   const assignedUserOnAdminLogin = await postJson("/api/admin-login", {
     username: "Kwami",
     code: adminCode
@@ -318,7 +331,7 @@ test("separates logins, protects the program, and preserves admin-only task hist
     headers: { Cookie: adminCookie }
   });
   const userListResult = await usersList.json();
-  assert.equal(userListResult.users.length, 6);
+  assert.equal(userListResult.users.length, 8);
   assert.equal(userListResult.users.filter(account => account.role === "admin").length, 2);
   assert.equal(
     userListResult.users.find(account => account.username.toLowerCase() === "kwami").creation_method,
@@ -330,11 +343,18 @@ test("separates logins, protects the program, and preserves admin-only task hist
   );
   assert.deepEqual(
     userListResult.expectedAssignees.map(person => person.name).sort(),
-    ["Abdou", "Irène", "Kwami", "Wassi"]
+    ["Abdou", "Darryl", "Germain", "Irène", "Kwami", "Wassi"]
   );
   assert.deepEqual(
     userListResult.expectedAssignees.map(({ name, team }) => [name, team]).sort(([left], [right]) => left.localeCompare(right)),
-    [["Abdou", "vendeur"], ["Irène", "acheteur"], ["Kwami", "vendeur"], ["Wassi", "acheteur"]]
+    [
+      ["Abdou", "vendeur"],
+      ["Darryl", "backend"],
+      ["Germain", "securite"],
+      ["Irène", "acheteur"],
+      ["Kwami", "vendeur"],
+      ["Wassi", "acheteur"]
+    ]
   );
 
   const adminCreatedUser = await postJson("/api/admin/users", {
@@ -478,6 +498,12 @@ test("separates logins, protects the program, and preserves admin-only task hist
     dataUrl: "invalid"
   }, userCookies.kwami);
   assert.equal(wrongTeamSubmission.status, 403);
+  const unassignedBackendTask = await postJson("/api/submissions", {
+    taskId: "V1",
+    fileName: "proof.png",
+    dataUrl: "invalid"
+  }, userCookies.darryl);
+  assert.equal(unassignedBackendTask.status, 403);
 
   const wrongOwnerSubmission = await postJson("/api/submissions", {
     taskId: "V2",

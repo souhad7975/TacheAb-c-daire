@@ -54,7 +54,7 @@ Le contenu existant de `data/boutique.sqlite` et `data/preuves/` n'est pas copi�
 
 ## Rôles et données
 
-- L'inscription publique n'accepte que les noms des personnes assignées affichés sur la page, avec leur équipe exacte. Chaque personne ne peut créer qu'un compte, même après sa suppression définitive. Les autres noms sont refusés; l'inscription ne peut créer que des comptes utilisateur.
+- L'inscription publique n'accepte que les noms affichés sur la page, avec leur équipe exacte : les personnes des équipes Vendeur/Acheteur ainsi que Darryl (Backend) et Germain (Sécurité). Chaque personne ne peut créer qu'un compte, même après sa suppression définitive. Les autres noms sont refusés; l'inscription ne peut créer que des comptes utilisateur. Backend et Sécurité n'ont pas encore de tâches dédiées.
 - La page **Comptes** est réservée aux administrateurs : elle répertorie les comptes, leur équipe et leur origine. Un administrateur peut modifier un compte, le désactiver puis le réactiver, ou le supprimer définitivement. La suppression définitive retire le compte et ses sessions, tout en conservant les tâches, validations et preuves; les références historiques au compte sont supprimées et les actions d'un compte supprimé sont anonymisées.
 - Le **Classement des points** est visible par tous les utilisateurs connectés. Les tâches validées à temps rapportent tous leurs points, celles validées en retard la moitié; une tâche encore non validée après son échéance applique la pénalité de moitié prévue au programme. Les tâches en attente ne rapportent des points qu'après validation.
 - Les utilisateurs ne peuvent envoyer que les tâches qui leur sont assignées. Le serveur vérifie aussi l'équipe et les dépendances avant l'envoi et la validation.

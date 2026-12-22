@@ -3,7 +3,13 @@
 const userList = document.getElementById("user-list");
 const userCount = document.getElementById("user-count");
 const message = document.getElementById("users-message");
-const teamNames = { vendeur: "Vendeur", acheteur: "Acheteur", mobile: "Mobile et suivi" };
+const teamNames = {
+  vendeur: "Vendeur",
+  acheteur: "Acheteur",
+  mobile: "Mobile et suivi",
+  backend: "Backend",
+  securite: "Sécurité"
+};
 
 function makeButton(label, action, className = "form-button") {
   const button = document.createElement("button");
@@ -77,7 +83,7 @@ function renderEditor(account, item, assigned) {
   if (assigned) {
     const note = document.createElement("p");
     note.className = "history-meta";
-    note.textContent = "Le nom d'utilisateur et l'équipe sont liés aux tâches assignées; seuls le nom affiché et le mot de passe peuvent changer.";
+    note.textContent = "Le nom d'utilisateur et l'équipe sont associés à cette personne; seuls le nom affiché et le mot de passe peuvent changer.";
     form.append(note);
   }
   const actions = document.createElement("div");
@@ -208,7 +214,7 @@ async function loadUsers() {
     );
     const registeredAssignees = expected.filter(person => registeredNames.has(person.username.toLowerCase())).length;
     document.getElementById("expected-people").textContent =
-      `${registeredAssignees}/${expected.length} comptes actifs pour les personnes assignées aux tâches : ${expected.map(person => {
+      `${registeredAssignees}/${expected.length} comptes actifs pour les personnes autorisées : ${expected.map(person => {
         const status = registeredNames.has(person.username.toLowerCase()) ? "compte actif" : "compte manquant";
         const team = teamNames[person.team] || "Équipe non définie";
         return `${person.name} (@${person.username}) — ${team} — ${status}`;

@@ -3,7 +3,13 @@
 const list = document.getElementById("leaderboard-list");
 const message = document.getElementById("leaderboard-message");
 const formatPoints = value => `${value} pt${value === 1 ? "" : "s"}`;
-const teamNames = { vendeur: "Vendeur", acheteur: "Acheteur", mobile: "Mobile et suivi" };
+const teamNames = {
+  vendeur: "Vendeur",
+  acheteur: "Acheteur",
+  mobile: "Mobile et suivi",
+  backend: "Backend",
+  securite: "Sécurité"
+};
 let isAdmin = false;
 
 async function logout() {
